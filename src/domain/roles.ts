@@ -1,0 +1,151 @@
+export const ROLES = ["owner", "technical_admin", "support_agent", "content_reviewer", "auditor"] as const;
+export type Role = (typeof ROLES)[number];
+
+export const PERMISSIONS = [
+  "admin.profile.read",
+  "dashboard.read",
+  "feedback.read",
+  "feedback.assign",
+  "feedback.priority",
+  "feedback.status",
+  "feedback.resolution.write",
+  "feedback.reply",
+  "feedback.internal_note.read",
+  "feedback.internal_note.write",
+  "users.read",
+  "users.suspend",
+  "users.privacy",
+  "admins.read",
+  "admins.manage",
+  "admins.revoke",
+  "notifications.read",
+  "notifications.send", // reserved/deferred (no MVP send op)
+  "monitoring.read",
+  "config.read",
+  "config.update",
+  "content.read",
+  "content.write",
+  "content.publish",
+  "analytics.read",
+  "release.read",
+  "release.write",
+  "audit.read",
+  "settings.read",
+  "settings.security",
+] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+const MVP = new Set<Permission>([
+  "admin.profile.read",
+  "dashboard.read",
+  "feedback.read",
+  "feedback.assign",
+  "feedback.priority",
+  "feedback.status",
+  "feedback.resolution.write",
+  "feedback.reply",
+  "feedback.internal_note.read",
+  "feedback.internal_note.write",
+  "admins.read",
+  "admins.manage",
+  "admins.revoke",
+  "notifications.read",
+  "monitoring.read",
+  "config.read",
+  "config.update",
+  "release.read",
+  "release.write",
+  "audit.read",
+]);
+
+export function isMvpPermission(p: Permission): boolean {
+  return MVP.has(p);
+}
+
+// Server-controlled role -> permission template. Clients never send permissions.
+export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
+  owner: new Set(PERMISSIONS),
+  technical_admin: new Set<Permission>([
+    "admin.profile.read",
+    "dashboard.read",
+    "feedback.read",
+    "feedback.assign",
+    "feedback.priority",
+    "feedback.status",
+    "feedback.resolution.write",
+    "feedback.reply",
+    "feedback.internal_note.read",
+    "feedback.internal_note.write",
+    "users.read",
+    "users.privacy",
+    "notifications.read",
+    "monitoring.read",
+    "config.read",
+    "config.update",
+    "content.read",
+    "analytics.read",
+    "release.read",
+    "release.write",
+    "audit.read",
+    "settings.read",
+  ]),
+  support_agent: new Set<Permission>([
+    "admin.profile.read",
+    "dashboard.read",
+    "feedback.read",
+    "feedback.assign",
+    "feedback.priority",
+    "feedback.status",
+    "feedback.resolution.write",
+    "feedback.reply",
+    "feedback.internal_note.read",
+    "feedback.internal_note.write",
+    "users.read",
+    "notifications.read",
+    "content.read",
+  ]),
+  content_reviewer: new Set<Permission>([
+    "admin.profile.read",
+    "dashboard.read",
+    "notifications.read",
+    "notifications.send",
+    "content.read",
+    "content.write",
+    "content.publish",
+  ]),
+  auditor: new Set<Permission>([
+    "admin.profile.read",
+    "dashboard.read",
+    "feedback.read",
+    "users.read",
+    "notifications.read",
+    "monitoring.read",
+    "config.read",
+    "content.read",
+    "analytics.read",
+    "release.read",
+    "audit.read",
+  ]),
+};
+
+export function permissionsForRole(role: Role): Permission[] {
+  return [...ROLE_PERMISSIONS[role]].filter(isMvpPermission);
+}
+
+export function roleHasPermission(role: Role, p: Permission): boolean {
+  return ROLE_PERMISSIONS[role].has(p) && isMvpPermission(p);
+}
+
+// x-auth policies from v0.5.3 (plus "authenticated" for user-facing endpoints).
+export type AuthPolicy =
+  | "active_admin"
+  | "authenticated_invited"
+  | "mfa_pending"
+  | "active_admin_or_mfa_pending"
+  | "authenticated"
+  | "public";
+
+// Roles that always require TOTP.
+export function roleRequiresTotp(role: Role): boolean {
+  return role === "owner" || role === "technical_admin";
+}

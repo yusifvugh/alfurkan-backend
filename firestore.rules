@@ -1,0 +1,12 @@
+rules_version = '2';
+
+// Defense-in-depth only. The backend (Firebase Admin SDK) is the sole
+// authorization authority and bypasses these rules. Clients are denied all
+// direct access. Never weaken this to make a client write path work.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

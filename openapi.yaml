@@ -1,0 +1,401 @@
+openapi: 3.0.3
+info:
+  title: AL-FURKAN Backend API
+  version: 0.3.0
+  description: >
+    Contract for the AL-FURKAN backend (Phase 1-3). The backend is the sole
+    authority for privileged authorization. Clients send a Firebase ID token
+    (Authorization: Bearer) and a Firebase App Check token (X-Firebase-AppCheck)
+    on every request. Base path in production is /api/v1.
+servers:
+  - url: https://api.alfurkan.app/api/v1
+  - url: http://127.0.0.1:3000/api/v1
+    description: Local dev / emulator
+security:
+  - bearerAuth: []
+    appCheck: []
+paths:
+  /feedback:
+    post:
+      summary: Submit a user feedback report
+      description: >
+        Any authenticated user (token + App Check). Idempotent per (uid,
+        Idempotency-Key). Rate limited per UID per day. Returns 202 on new,
+        200-style replay of the same id.
+      security:
+        - bearerAuth: []
+          appCheck: []
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FeedbackInput' }
+      responses:
+        '202':
+          description: Accepted (new or replayed)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedbackResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenAppCheck' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+  /admin/me:
+    get:
+      summary: Restricted profile for the current admin (mfa_pending allowed)
+      parameters:
+        - $ref: '#/components/parameters/StepUpChallenge'
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminProfile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/mfa/complete:
+    post:
+      summary: Complete MFA (mfa_pending -> active)
+      responses:
+        '200':
+          description: Activated membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Membership' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /admin/step-up/challenges:
+    post:
+      summary: Issue a single-use step-up challenge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [operation, target]
+              properties:
+                operation: { $ref: '#/components/schemas/SensitiveOperation' }
+                target: { type: string, maxLength: 128 }
+      responses:
+        '200':
+          description: Challenge
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StepUpChallenge' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+  /admin/invitations:
+    get:
+      summary: List invitations
+      responses:
+        '200':
+          description: Summaries
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/InvitationSummary' }
+    post:
+      summary: Create an invitation (requires step-up)
+      parameters:
+        - $ref: '#/components/parameters/StepUpChallenge'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, roleTemplate]
+              properties:
+                email: { type: string, format: email, maxLength: 320 }
+                roleTemplate:
+                  type: string
+                  enum: [technical_admin, support_agent, content_reviewer, auditor]
+      responses:
+        '200':
+          description: Created summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InvitationSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '410': { $ref: '#/components/responses/Gone' }
+  /admin/invitations/accept:
+    post:
+      summary: Accept an invitation (authenticated_invited)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [invitationId]
+              properties:
+                invitationId: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: Membership
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Membership' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '410': { $ref: '#/components/responses/Gone' }
+  /admin/invitations/{invitationId}/revoke:
+    post:
+      summary: Revoke an invitation (requires step-up)
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/StepUpChallenge'
+      responses:
+        '204': { description: Revoked }
+        '410': { $ref: '#/components/responses/Gone' }
+  /admin/invitations/{invitationId}/resend:
+    post:
+      summary: Re-queue the invitation email (requires step-up)
+      parameters:
+        - name: invitationId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/StepUpChallenge'
+      responses:
+        '200':
+          description: Queued
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invitationId: { type: string }
+                  deliveryStatus: { type: string, enum: [queued] }
+  /admin/admins/{adminId}/revoke-sessions:
+    post:
+      summary: Queue session revocation (requires step-up); returns 202
+      parameters:
+        - name: adminId
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/StepUpChallenge'
+      responses:
+        '202':
+          description: Queued for asynchronous revocation
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobId: { type: string }
+                  status: { type: string, enum: [accepted] }
+  /admin/devices:
+    post:
+      summary: Register an admin device
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [deviceId, fcmToken]
+              properties:
+                deviceId: { type: string, maxLength: 128 }
+                fcmToken: { type: string, maxLength: 512 }
+      responses:
+        '200':
+          description: Device
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDevice' }
+  /admin/devices/{deviceId}:
+    patch:
+      summary: Refresh a device token (owner only)
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fcmToken]
+              properties:
+                fcmToken: { type: string, maxLength: 512 }
+      responses:
+        '204': { description: Refreshed }
+    delete:
+      summary: Remove a device (owner only)
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Removed }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    appCheck:
+      type: apiKey
+      in: header
+      name: X-Firebase-AppCheck
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, minLength: 8, maxLength: 64 }
+    StepUpChallenge:
+      name: X-Step-Up-Challenge
+      in: header
+      required: false
+      schema: { type: string }
+  schemas:
+    FeedbackInput:
+      type: object
+      required: [type, message, appVersion, locale]
+      properties:
+        type: { type: string, enum: [bug, suggestion, rating, other] }
+        message: { type: string, minLength: 6, maxLength: 2000 }
+        appVersion: { type: string, minLength: 1, maxLength: 40 }
+        locale: { type: string, enum: [ar, en] }
+        category:
+          type: string
+          enum: [reader, library, prayer, audio, design, other, general]
+          default: general
+        severity: { type: string, enum: [normal, annoying, crash], default: normal }
+        rating: { type: integer, minimum: 1, maximum: 5 }
+        steps: { type: string, maxLength: 700 }
+        diagnostics:
+          type: object
+          additionalProperties:
+            oneOf:
+              - { type: string }
+              - { type: number }
+              - { type: boolean }
+    FeedbackResult:
+      type: object
+      required: [feedbackId, status]
+      properties:
+        feedbackId: { type: string }
+        status: { type: string, enum: [accepted, replayed] }
+    AdminProfile:
+      type: object
+      properties:
+        uid: { type: string }
+        roleTemplate: { $ref: '#/components/schemas/Role' }
+        status: { $ref: '#/components/schemas/MembershipStatus' }
+    Membership:
+      type: object
+      properties:
+        uid: { type: string }
+        status: { $ref: '#/components/schemas/MembershipStatus' }
+        roleTemplate: { $ref: '#/components/schemas/Role' }
+    MembershipStatus:
+      type: string
+      enum: [active, suspended, mfa_pending]
+    Role:
+      type: string
+      enum: [owner, technical_admin, support_agent, content_reviewer, auditor]
+    SensitiveOperation:
+      type: string
+      enum:
+        - invite.create
+        - invite.revoke
+        - invite.resend
+        - admin.role_update
+        - admin.suspend
+        - admin.revoke_sessions
+        - admin.transfer_owner
+    StepUpChallenge:
+      type: object
+      properties:
+        challengeId: { type: string }
+        uid: { type: string }
+        operation: { $ref: '#/components/schemas/SensitiveOperation' }
+        target: { type: string }
+        status: { type: string, enum: [issued, consumed, expired] }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+    InvitationSummary:
+      type: object
+      properties:
+        invitationId: { type: string }
+        maskedEmail: { type: string }
+        roleTemplate: { $ref: '#/components/schemas/Role' }
+        status:
+          type: string
+          enum: [pending, accepted, revoked, expired, superseded]
+        expiresAt: { type: string, format: date-time }
+        deliveryStatus: { type: string, enum: [queued, sent, failed] }
+    AdminDevice:
+      type: object
+      properties:
+        deviceId: { type: string }
+        ownerUid: { type: string }
+        platform: { type: string, enum: [android] }
+        active: { type: boolean }
+    Error:
+      type: object
+      required: [code, message, requestId]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        requestId: { type: string }
+  responses:
+    BadRequest:
+      description: Validation failed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing/invalid/revoked token or wrong project
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ForbiddenAppCheck:
+      description: Invalid App Check
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ForbiddenPermission:
+      description: Authenticated but not permitted
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Idempotency conflict
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Gone:
+      description: Expired/revoked/consumed
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: Quota exceeded
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServiceUnavailable:
+      description: Dependency unavailable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }

@@ -1,0 +1,335 @@
+import { z } from "zod";
+import { parse, nonEmpty } from "../lib/validation.js";
+import { createRouter, type Ctx, type Deps, type Route } from "./router.js";
+import { completeMfa } from "../services/mfaService.js";
+import { issueChallenge, consumeChallengeInTransaction, SENSITIVE_OPERATIONS, type SensitiveOperation } from "../services/stepUpService.js";
+import {
+  createInvitation,
+  listInvitations,
+  revokeInvitation,
+  resendInvitation,
+  acceptInvitation,
+} from "../services/invitationService.js";
+import { registerDevice, refreshDevice, removeDevice } from "../services/deviceService.js";
+import {
+  submitFeedback,
+  auditFeedback,
+  listMyFeedback,
+  getMyFeedback,
+  listAdminFeedback,
+  getAdminFeedback,
+  updateAdminFeedback,
+  FEEDBACK_STATUSES,
+  FEEDBACK_PRIORITIES,
+} from "../services/feedbackService.js";
+import { getRelease, updateRelease } from "../services/releaseService.js";
+import { writeAudit } from "../services/auditService.js";
+import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
+import { respondWith } from "../http/respond.js";
+import { randomUUID } from "node:crypto";
+import { badRequest, forbiddenPermission } from "../lib/errors.js";
+import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
+
+const roleEnum = z.enum(["technical_admin", "support_agent", "content_reviewer", "auditor"]);
+const HOUR_MS = 3600_000;
+
+// Generic per-UID abuse guard for sensitive endpoints. Configurable default;
+// distinct from the feedback/day quota and from infra 503s.
+async function guardSensitive(ctx: Ctx, bucket: string): Promise<void> {
+  await rateConsume(
+    ctx.deps.store,
+    rateKey(["sensitive", bucket, ctx.identity.uid]),
+    ctx.deps.config.RATE_LIMIT_SENSITIVE_PER_HOUR,
+    HOUR_MS,
+  );
+}
+
+async function me(ctx: Ctx) {
+  const m = ctx.membership;
+  // Active admins get their role's permissions; mfa_pending gets none until the
+  // second factor is completed. (Previously the condition was inverted, so an
+  // active admin received no permission list at all.)
+  const permissions =
+    m.status === "active" ? [...ROLE_PERMISSIONS[m.roleTemplate]] : [];
+  return {
+    uid: m.uid,
+    roleTemplate: m.roleTemplate,
+    status: m.status,
+    permissions,
+  };
+}
+
+async function createInvitationHandler(ctx: Ctx) {
+  const body = parse(z.object({ email: nonEmpty(320), roleTemplate: roleEnum }), ctx.body);
+  await guardSensitive(ctx, "invite.create");
+  const proof = stepUpProof(ctx, "invite.create", `invite.create:${body.roleTemplate}`);
+  return createInvitation(
+    ctx.deps.store,
+    { email: body.email, roleTemplate: body.roleTemplate, createdByUid: ctx.identity.uid, ttlMs: 7 * 24 * HOUR_MS },
+    ctx.deps.crypto,
+    ctx.requestId,
+    proof,
+  );
+}
+async function revokeInvitationHandler(ctx: Ctx) {
+  const id = ctx.params["invitationId"]!;
+  await guardSensitive(ctx, "invite.revoke");
+  const proof = stepUpProof(ctx, "invite.revoke", `invitation:${id}`);
+  await revokeInvitation(ctx.deps.store, id, ctx.identity, ctx.requestId, proof);
+  return undefined;
+}
+async function resendInvitationHandler(ctx: Ctx) {
+  const id = ctx.params["invitationId"]!;
+  await guardSensitive(ctx, "invite.resend");
+  const proof = stepUpProof(ctx, "invite.resend", `invitation:${id}`);
+  await resendInvitation(ctx.deps.store, id, ctx.identity, ctx.requestId, proof);
+  return { invitationId: id, deliveryStatus: "queued" };
+}
+async function acceptInvitationHandler(ctx: Ctx) {
+  const body = parse(z.object({ invitationId: nonEmpty(64) }), ctx.body);
+  await guardSensitive(ctx, "invite.accept");
+  return acceptInvitation(ctx.deps.store, body.invitationId, ctx.identity, {
+    ...ctx.deps.crypto,
+    roleRequiresTotp: (r) => r === "owner" || r === "technical_admin",
+  }, ctx.requestId);
+}
+async function mfaCompleteHandler(ctx: Ctx) {
+  return completeMfa(ctx.deps.store, ctx.identity, { userReader: ctx.deps.userReader, windowMs: ctx.deps.config.STEP_UP_WINDOW_MINUTES * 60_000 }, ctx.requestId);
+}
+async function stepUpIssueHandler(ctx: Ctx) {
+  const body = parse(z.object({ operation: z.enum(SENSITIVE_OPERATIONS), target: nonEmpty(128) }), ctx.body);
+  await guardSensitive(ctx, "stepup.issue");
+  return issueChallenge(ctx.deps.store, ctx.identity, body.operation as SensitiveOperation, body.target, { windowMs: ctx.deps.config.STEP_UP_WINDOW_MINUTES * 60_000 });
+}
+async function listInvitationsHandler(ctx: Ctx) {
+  return listInvitations(ctx.deps.store, ctx.deps.crypto);
+}
+async function revokeSessionsHandler(ctx: Ctx) {
+  const adminId = ctx.params["adminId"]!;
+  const target = `admin:${adminId}`;
+  await guardSensitive(ctx, "admin.revoke_sessions");
+  const proof = stepUpProof(ctx, "admin.revoke_sessions", target);
+  const jobId = randomUUID();
+  const now = new Date();
+  await ctx.deps.store.runTransaction(async (tx) => {
+    // Consume the step-up challenge inside the SAME transaction that queues the
+    // command (atomic: no mutation without a valid, single-use challenge).
+    await consumeChallengeInTransaction(tx, proof.challengeId, ctx.identity, proof.operation, proof.target);
+    tx.set(`admin_action_outbox/${jobId}`, {
+      jobId,
+      commandType: "revoke_refresh_tokens",
+      targetUid: adminId,
+      actorUid: ctx.identity.uid,
+      requestId: ctx.requestId,
+      idempotencyKey: jobId,
+      status: "pending",
+      attempts: 0,
+      maxAttempts: 5,
+      nextAttemptAt: now.toISOString(),
+      leaseUntil: null,
+      createdAt: now.toISOString(),
+      completedAt: null,
+      lastError: null,
+    });
+  });
+  await writeAudit(ctx.deps.store, { actorUid: ctx.identity.uid, action: "admin.revoke_sessions.queued", targetType: "admin", targetId: adminId, requestId: ctx.requestId });
+  // 202 Accepted: revocation is queued, not yet completed.
+  return respondWith(202, { jobId, status: "accepted" });
+}
+async function registerDeviceHandler(ctx: Ctx) {
+  const body = parse(z.object({ deviceId: nonEmpty(128), fcmToken: nonEmpty(512) }), ctx.body);
+  return registerDevice(ctx.deps.store, ctx.identity, body.deviceId, body.fcmToken);
+}
+async function refreshDeviceHandler(ctx: Ctx) {
+  const body = parse(z.object({ fcmToken: nonEmpty(512) }), ctx.body);
+  await refreshDevice(ctx.deps.store, ctx.identity, ctx.params["deviceId"]!, body.fcmToken);
+  return undefined;
+}
+async function removeDeviceHandler(ctx: Ctx) {
+  await removeDevice(ctx.deps.store, ctx.identity, ctx.params["deviceId"]!);
+  return undefined;
+}
+
+function stepUpProof(ctx: Ctx, operation: SensitiveOperation, target: string) {
+  const h = ctx.headers["x-step-up-challenge"];
+  const challengeId = Array.isArray(h) ? h[0] : h;
+  if (!challengeId) throw badRequest("X-Step-Up-Challenge required");
+  return { challengeId, operation, target };
+}
+
+const releaseBody = z.object({
+  latestVersionCode: z.number().int().min(1).max(1_000_000),
+  latestVersionName: nonEmpty(40),
+  minSupportedVersionCode: z.number().int().min(0).max(1_000_000),
+  apkUrl: z.string().url().max(500),
+  storeUrl: z.string().url().max(500).optional(),
+  titleAr: nonEmpty(120).optional(),
+  messageAr: nonEmpty(600).optional(),
+  force: z.boolean().optional(),
+});
+
+async function getReleaseHandler(ctx: Ctx) {
+  return getRelease(ctx.deps.store, ctx.params["platform"]!);
+}
+
+async function updateReleaseHandler(ctx: Ctx) {
+  const platform = ctx.params["platform"]!;
+  const body = parse(releaseBody, ctx.body);
+  return updateRelease(
+    ctx.deps.store,
+    ctx.identity,
+    platform,
+    body,
+    ctx.requestId,
+  );
+}
+
+function queryOf(ctx: Ctx): Record<string, string> {
+  const url = ctx.req.url ?? "/";
+  const i = url.indexOf("?");
+  if (i < 0) return {};
+  return Object.fromEntries(new URLSearchParams(url.slice(i + 1)));
+}
+
+const pageQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(50).optional(),
+  cursor: nonEmpty(40).optional(),
+  status: z.enum(FEEDBACK_STATUSES).optional(),
+});
+
+const adminPageQuery = pageQuery.extend({
+  category: nonEmpty(40).optional(),
+  referenceId: nonEmpty(40).optional(),
+  appVersion: nonEmpty(40).optional(),
+});
+
+const adminFeedbackPatch = z
+  .object({
+    status: z.enum(FEEDBACK_STATUSES).optional(),
+    priority: z.enum(FEEDBACK_PRIORITIES).optional(),
+    response: nonEmpty(2000).optional(),
+    internalNote: nonEmpty(2000).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, { message: "empty patch" });
+
+async function myFeedbackHandler(ctx: Ctx) {
+  return listMyFeedback(
+    ctx.deps.store,
+    ctx.identity,
+    parse(pageQuery, queryOf(ctx)),
+  );
+}
+
+async function myFeedbackDetailHandler(ctx: Ctx) {
+  return getMyFeedback(
+    ctx.deps.store,
+    ctx.identity,
+    ctx.params["feedbackId"]!,
+  );
+}
+
+async function adminFeedbackListHandler(ctx: Ctx) {
+  return listAdminFeedback(
+    ctx.deps.store,
+    parse(adminPageQuery, queryOf(ctx)),
+  );
+}
+
+async function adminFeedbackDetailHandler(ctx: Ctx) {
+  return getAdminFeedback(ctx.deps.store, ctx.params["feedbackId"]!);
+}
+
+async function adminFeedbackPatchHandler(ctx: Ctx) {
+  const body = parse(adminFeedbackPatch, ctx.body);
+  const role = ctx.membership.roleTemplate;
+  // The route guards feedback.status; each field has its own permission.
+  if (body.response && !roleHasPermission(role, "feedback.reply")) {
+    throw forbiddenPermission();
+  }
+  if (body.priority && !roleHasPermission(role, "feedback.priority")) {
+    throw forbiddenPermission();
+  }
+  if (
+    body.internalNote &&
+    !roleHasPermission(role, "feedback.internal_note.write")
+  ) {
+    throw forbiddenPermission();
+  }
+  return updateAdminFeedback(
+    ctx.deps.store,
+    ctx.identity,
+    ctx.params["feedbackId"]!,
+    body,
+    ctx.requestId,
+  );
+}
+
+async function submitFeedbackHandler(ctx: Ctx) {
+  const h = ctx.headers["idempotency-key"];
+  const key = Array.isArray(h) ? h[0] : h;
+  // The key becomes part of a Firestore document path: allow only a safe
+  // alphabet so it can never inject path segments.
+  if (!key || !/^[A-Za-z0-9_-]{8,64}$/.test(key)) {
+    throw badRequest(
+      "Idempotency-Key header required (8-64 chars: A-Z a-z 0-9 _ -)",
+    );
+  }
+  // Per-UID daily quota (configurable); 429 on excess, 503 if the store is down.
+  await rateConsume(
+    ctx.deps.store,
+    rateKey(["feedback", ctx.identity.uid]),
+    ctx.deps.config.RATE_LIMIT_FEEDBACK_PER_DAY,
+    24 * HOUR_MS,
+  );
+  const result = await submitFeedback(ctx.deps.store, ctx.identity, ctx.body, ctx.requestId, {
+    idempotencyKey: key,
+    ttlMs: 24 * HOUR_MS,
+  });
+  await auditFeedback(ctx.deps.store, ctx.identity, result.feedbackId, ctx.requestId);
+  return respondWith(202, result);
+}
+
+export function buildRoutes(deps: Deps): Route[] {
+  void createRouter;
+  void deps;
+  return [
+    { method: "GET", pattern: "/admin/me", policy: "active_admin_or_mfa_pending", permission: "admin.profile.read", handler: me },
+    { method: "POST", pattern: "/admin/mfa/complete", policy: "mfa_pending", handler: mfaCompleteHandler },
+    { method: "POST", pattern: "/admin/step-up/challenges", policy: "active_admin", handler: stepUpIssueHandler },
+    { method: "GET", pattern: "/admin/invitations", policy: "active_admin", permission: "admins.manage", handler: listInvitationsHandler },
+    { method: "POST", pattern: "/admin/invitations", policy: "active_admin", permission: "admins.manage", handler: createInvitationHandler },
+    { method: "POST", pattern: "/admin/invitations/accept", policy: "authenticated_invited", handler: acceptInvitationHandler },
+    { method: "POST", pattern: "/admin/invitations/{invitationId}/revoke", policy: "active_admin", permission: "admins.manage", handler: revokeInvitationHandler },
+    { method: "POST", pattern: "/admin/invitations/{invitationId}/resend", policy: "active_admin", permission: "admins.manage", handler: resendInvitationHandler },
+    { method: "POST", pattern: "/admin/admins/{adminId}/revoke-sessions", policy: "active_admin", permission: "admins.revoke", handler: revokeSessionsHandler },
+    { method: "POST", pattern: "/admin/devices", policy: "active_admin", handler: registerDeviceHandler },
+    { method: "PATCH", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: refreshDeviceHandler },
+    { method: "DELETE", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: removeDeviceHandler },
+    { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: getReleaseHandler },
+    { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
+    { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
+    { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status", handler: adminFeedbackPatchHandler },
+    { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },
+  ];
+}
+
+export function makeHandler(deps: Deps) {
+  return createRouter(buildRoutes(deps), deps);
+}
+
+// Public (non-admin) routes: the update check needs App Check only, feedback
+// needs a verified user identity.
+export function buildFeedbackRoutes(deps: Deps): Route[] {
+  void deps;
+  return [
+    { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler },
+    { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
+    { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
+    { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: getReleaseHandler },
+  ];
+}
+
+// Combined router used by the Vercel entry: public + admin routes together.
+export function makeAppHandler(deps: Deps) {
+  return createRouter([...buildFeedbackRoutes(deps), ...buildRoutes(deps)], deps);
+}
