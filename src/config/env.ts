@@ -20,6 +20,9 @@ const schema = z
     // Vercel/Cloud Run have no Application Default Credentials: paste the
     // Firebase service-account JSON (or use workload identity elsewhere).
     FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
+    // App Check is recommended but optional: the owner may run the beta
+    // without registering the app in the App Check console.
+    REQUIRE_APP_CHECK: bool(true),
     EXPECTED_FIREBASE_PROJECT_ID: z.string().min(1),
     STEP_UP_WINDOW_MINUTES: int(5),
     RATE_LIMIT_FEEDBACK_PER_DAY: int(10),

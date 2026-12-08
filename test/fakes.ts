@@ -22,6 +22,7 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     EMAIL_PROVIDER: "noop",
     INVITE_ACTION_URL: "https://admin.example/accept",
     ALLOWED_ORIGIN: "",
+    REQUIRE_APP_CHECK: true,
     INVITATION_HMAC_PEPPER: "pepper",
     INVITATION_AES_KEY: AES_KEY,
     ...overrides,

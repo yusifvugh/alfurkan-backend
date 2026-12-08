@@ -60,6 +60,7 @@ export function createRouter(routes: Route[], deps: Deps) {
     tokenVerifier: deps.tokenVerifier,
     appCheckVerifier: deps.appCheckVerifier,
     expectedProject: deps.config.EXPECTED_FIREBASE_PROJECT_ID,
+    requireAppCheck: deps.config.REQUIRE_APP_CHECK,
   };
   return async (req: VercelRequestLike, res: VercelResponseLike): Promise<unknown> => {
     const requestId = resolveRequestId(req.headers);

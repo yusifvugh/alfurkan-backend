@@ -28,6 +28,9 @@ export interface AuthDeps {
   tokenVerifier: TokenVerifier;
   appCheckVerifier: AppCheckVerifier;
   expectedProject: string;
+  /// When false, the App Check header is not required (beta deployments
+  /// without an App Check registration). ID-token verification still applies.
+  requireAppCheck?: boolean;
 }
 
 function bearer(headers: Record<string, string | string[] | undefined>): string | null {
@@ -47,10 +50,12 @@ function appCheck(headers: Record<string, string | string[] | undefined>): strin
 // Still proves the caller is the real app, but requires no user session.
 export async function verifyAppCheckOnly(
   headers: Record<string, string | string[] | undefined>,
-  deps: Pick<AuthDeps, "appCheckVerifier">,
+  deps: Pick<AuthDeps, "appCheckVerifier" | "requireAppCheck">,
 ): Promise<Identity> {
-  const ac = appCheck(headers);
-  if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
+  if (deps.requireAppCheck ?? true) {
+    const ac = appCheck(headers);
+    if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
+  }
   return { uid: "public", email: "", emailVerified: false, authTime: 0 };
 }
 
@@ -60,8 +65,10 @@ export async function authenticate(
   headers: Record<string, string | string[] | undefined>,
   deps: AuthDeps,
 ): Promise<Identity> {
-  const ac = appCheck(headers);
-  if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
+  if (deps.requireAppCheck ?? true) {
+    const ac = appCheck(headers);
+    if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
+  }
   const token = bearer(headers);
   if (!token) throw unauthorized();
   let v: VerifiedToken;
