@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "api/index.ts": {
+      "maxDuration": 30,
+      "memory": 1024
+    }
+  },
+  "rewrites": [
+    { "source": "/api/v1", "destination": "/api/index" },
+    { "source": "/api/v1/(.*)", "destination": "/api/index" }
+  ]
+}

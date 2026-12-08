@@ -14,6 +14,7 @@ import {
 } from "./firebase/admin.js";
 import type { InvitationCrypto } from "./services/invitationService.js";
 import type { Handler } from "./http/types.js";
+import { resolveRequestPath } from "./http/requestPath.js";
 
 const KEY_VERSION = 1;
 const RETAINED_KEY_VERSIONS = [1];
@@ -43,17 +44,11 @@ export function buildDeps(config: AppConfig = loadConfig()): Deps {
   };
 }
 
-// Normalizes the incoming path so the router can mount under /api/v1.
-function normalizePath(url: string | undefined): string {
-  const path = (url ?? "/").split("?")[0]!;
-  const prefix = "/api/v1";
-  return path.startsWith(prefix) ? path.slice(prefix.length) || "/" : path;
-}
 
 const baseHandler = makeAppHandler(buildDeps());
 
 // Default export: the /api/v1 application router (public + admin).
-const handler: Handler = (req, res) => baseHandler({ ...req, url: normalizePath(req.url) }, res);
+const handler: Handler = (req, res) => baseHandler({ ...req, url: resolveRequestPath(req.url) }, res);
 
 export default handler;
 
