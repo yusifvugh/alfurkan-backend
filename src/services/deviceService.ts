@@ -44,3 +44,9 @@ export async function removeDevice(store: Store, identity: Identity, deviceId: s
   await owned(store, identity, deviceId);
   await store.delete(path(deviceId));
 }
+export async function listDevices(store: Store, limit = 100): Promise<AdminDevice[]> {
+  return (await store.query("admin_devices", {
+    order: ["updatedAt", "desc"],
+    limit: Math.min(Math.max(limit, 1), 100),
+  })) as AdminDevice[];
+}

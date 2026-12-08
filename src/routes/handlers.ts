@@ -10,7 +10,7 @@ import {
   resendInvitation,
   acceptInvitation,
 } from "../services/invitationService.js";
-import { registerDevice, refreshDevice, removeDevice } from "../services/deviceService.js";
+import { registerDevice, refreshDevice, removeDevice, listDevices } from "../services/deviceService.js";
 import {
   submitFeedback,
   auditFeedback,
@@ -29,6 +29,7 @@ import { respondWith } from "../http/respond.js";
 import { randomUUID } from "node:crypto";
 import { badRequest, forbiddenPermission } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
+import { listAdmins } from "../services/membershipService.js";
 
 const roleEnum = z.enum(["technical_admin", "support_agent", "content_reviewer", "auditor"]);
 const HOUR_MS = 3600_000;
@@ -136,6 +137,14 @@ async function revokeSessionsHandler(ctx: Ctx) {
   // 202 Accepted: revocation is queued, not yet completed.
   return respondWith(202, { jobId, status: "accepted" });
 }
+async function listDevicesHandler(ctx: Ctx) {
+  return listDevices(ctx.deps.store);
+}
+
+async function listAdminsHandler(ctx: Ctx) {
+  return listAdmins(ctx.deps.store);
+}
+
 async function registerDeviceHandler(ctx: Ctx) {
   const body = parse(z.object({ deviceId: nonEmpty(128), fcmToken: nonEmpty(512) }), ctx.body);
   return registerDevice(ctx.deps.store, ctx.identity, body.deviceId, body.fcmToken);
@@ -302,11 +311,13 @@ export function buildRoutes(deps: Deps): Route[] {
     { method: "POST", pattern: "/admin/invitations/{invitationId}/revoke", policy: "active_admin", permission: "admins.manage", handler: revokeInvitationHandler },
     { method: "POST", pattern: "/admin/invitations/{invitationId}/resend", policy: "active_admin", permission: "admins.manage", handler: resendInvitationHandler },
     { method: "POST", pattern: "/admin/admins/{adminId}/revoke-sessions", policy: "active_admin", permission: "admins.revoke", handler: revokeSessionsHandler },
+    { method: "GET", pattern: "/admin/devices", policy: "active_admin", handler: listDevicesHandler },
     { method: "POST", pattern: "/admin/devices", policy: "active_admin", handler: registerDeviceHandler },
     { method: "PATCH", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: refreshDeviceHandler },
     { method: "DELETE", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: removeDeviceHandler },
     { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: getReleaseHandler },
     { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
+    { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status", handler: adminFeedbackPatchHandler },
     { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },

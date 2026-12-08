@@ -48,3 +48,9 @@ export async function authorize(
   if (permission && !roleHasPermission(m.roleTemplate, permission)) throw forbiddenPermission();
   return m;
 }
+export async function listAdmins(store: Store, limit = 100): Promise<Membership[]> {
+  return (await store.query("admin_memberships", {
+    order: ["createdAt", "desc"],
+    limit: Math.min(Math.max(limit, 1), 100),
+  })) as Membership[];
+}
