@@ -46,6 +46,13 @@ interface EmailJob {
 // send via the configured provider, and mark the job done. No raw link is stored.
 export async function dispatchEmailOutbox(deps: Deps): Promise<{ claimed: number }> {
   const log = createLogger({ component: "cron.email" });
+  // With the no-op provider nothing leaves the server, yet jobs used to be
+  // marked as sent and invitations as delivered. Leave the outbox untouched
+  // until a real provider is configured.
+  if (!deps.emailProvider.delivers) {
+    log.warn("email provider is noop: outbox left untouched");
+    return { claimed: 0 };
+  }
   await recoverLeases(deps.store, EMAIL);
   const jobs = await claimDue(deps.store, EMAIL, 25, LEASE_MS);
   for (const raw of jobs) {

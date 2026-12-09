@@ -265,6 +265,12 @@ export async function acceptInvitation(
     if (inv.emailHash !== hmac(c.pepper, inv.hmacKeyVersion, normalizeEmail(identity.email))) {
       throw badRequest("Email does not match invitation");
     }
+    // Never overwrite an existing membership: an owner accepting an invitation
+    // would otherwise be silently downgraded to the invitation's role.
+    const existing = await tx.get<Membership>(`admin_memberships/${identity.uid}`);
+    if (existing) {
+      throw conflict("Admin membership already exists");
+    }
     const status = c.roleRequiresTotp(inv.roleTemplate) ? "mfa_pending" : "active";
     const membership: Membership = {
       uid: identity.uid,

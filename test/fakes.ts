@@ -69,6 +69,7 @@ export class FakeUserReader implements AdminUserReader {
 
 export class RecordingEmailProvider implements EmailProvider {
   readonly name = "noop" as const;
+  readonly delivers = true;
   readonly sent: EmailRequest[] = [];
   async send(req: EmailRequest): Promise<EmailResult> {
     this.sent.push(req);

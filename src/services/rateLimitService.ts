@@ -10,6 +10,8 @@ interface RateRec {
   limit: number;
   windowStart: string;
   expiresAt: string;
+  /// Timestamp حقيقي لسياسة TTL (انظر idempotencyService).
+  expireAt?: Date;
 }
 
 // Per-key fixed-window counter. Read-before-write; atomic via transaction.
@@ -31,6 +33,7 @@ export async function consume(
           limit,
           windowStart: start.toISOString(),
           expiresAt: new Date(now + windowMs).toISOString(),
+          expireAt: new Date(now + windowMs),
         } satisfies RateRec);
         return;
       }

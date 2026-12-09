@@ -23,11 +23,15 @@ import {
   FEEDBACK_PRIORITIES,
 } from "../services/feedbackService.js";
 import { getRelease, updateRelease } from "../services/releaseService.js";
+import {
+  notifyFeedbackTelegram,
+  telegramConfig,
+} from "../services/telegramService.js";
 import { writeAudit } from "../services/auditService.js";
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
 import { respondWith } from "../http/respond.js";
 import { randomUUID } from "node:crypto";
-import { badRequest, forbiddenPermission } from "../lib/errors.js";
+import { badRequest, forbiddenPermission, notFound } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
 import { listAdmins } from "../services/membershipService.js";
 
@@ -107,6 +111,10 @@ async function listInvitationsHandler(ctx: Ctx) {
 }
 async function revokeSessionsHandler(ctx: Ctx) {
   const adminId = ctx.params["adminId"]!;
+  // The target must be an existing admin: previously any arbitrary UID was
+  // accepted and queued for revocation.
+  const targetMembership = await ctx.deps.store.get(`admin_memberships/${adminId}`);
+  if (!targetMembership) throw notFound();
   const target = `admin:${adminId}`;
   await guardSensitive(ctx, "admin.revoke_sessions");
   const proof = stepUpProof(ctx, "admin.revoke_sessions", target);
@@ -293,6 +301,11 @@ async function submitFeedbackHandler(ctx: Ctx) {
   const result = await submitFeedback(ctx.deps.store, ctx.identity, ctx.body, ctx.requestId, {
     idempotencyKey: key,
     ttlMs: 24 * HOUR_MS,
+    onAccepted: async (record, attachments) => {
+      const cfg = telegramConfig(ctx.deps.config);
+      if (!cfg) return;
+      await notifyFeedbackTelegram(cfg, record, attachments);
+    },
   });
   await auditFeedback(ctx.deps.store, ctx.identity, result.feedbackId, ctx.requestId);
   return respondWith(202, result);

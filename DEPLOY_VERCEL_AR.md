@@ -13,6 +13,9 @@
 | `INVITATION_HMAC_PEPPER` | نعم في الإنتاج | ≥16 حرفًا |
 | `INVITATION_AES_KEY` | نعم في الإنتاج | مفتاح 32 بايت base64 |
 | `ALLOWED_ORIGIN` | للعملاء الويب فقط | تطبيق الإدارة Flutter لا يحتاج CORS |
+| `TELEGRAM_BOT_TOKEN` | اختياري | توكن بوت البلاغات — لا تضعه في التطبيق أو Git |
+| `TELEGRAM_CHAT_ID` | اختياري | محادثة المطوّر التي تستقبل البلاغات (8206402839) |
+| `REQUIRE_APP_CHECK` | اختياري | `false` لتعطيل App Check في البيتا |
 | `EMAIL_PROVIDER` + `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | اختياري | `noop` افتراضيًا |
 | `INVITE_ACTION_URL` / `INVITE_LINK_DOMAIN` | اختياري | روابط الدعوات |
 

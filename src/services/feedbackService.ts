@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { conflict, notFound } from "../lib/errors.js";
+import { badRequest, conflict, notFound } from "../lib/errors.js";
 import { hashRequest, idemPath } from "./idempotencyService.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
@@ -62,6 +62,23 @@ const feedbackInputSchema = z.object({
       message: "diagnostics: at most 20 entries",
     })
     .optional(),
+  // Small, compressed media only: the JSON body must stay under the host's
+  // request limit. The bot token lives on the server, never in the app.
+  attachments: z
+    .array(
+      z.object({
+        kind: z.enum(["image", "video"]),
+        mime: z.string().trim().min(3).max(60),
+        name: z.string().trim().min(1).max(120),
+        dataBase64: z.string().min(1).max(1_000_000),
+      }),
+    )
+    .max(3)
+    .refine(
+      (list) => list.reduce((n, a) => n + a.dataBase64.length, 0) <= 2_200_000,
+      { message: "attachments: total payload too large" },
+    )
+    .optional(),
 });
 export type FeedbackInput = z.infer<typeof feedbackInputSchema>;
 
@@ -94,7 +111,15 @@ export interface InternalNote {
   createdAt: string;
 }
 
-export interface FeedbackRecord extends FeedbackInput {
+export interface AttachmentMeta {
+  kind: "image" | "video";
+  mime: string;
+  name: string;
+  bytes: number;
+}
+
+export interface FeedbackRecord extends Omit<FeedbackInput, "attachments"> {
+  attachmentMeta?: AttachmentMeta[];
   feedbackId: string;
   referenceId: string;
   uid: string;
@@ -125,11 +150,19 @@ interface IdemRecord {
   requestHash: string;
   response: FeedbackResult;
   expiresAt: string;
+  /// Timestamp حقيقي لسياسة TTL (انظر idempotencyService).
+  expireAt?: Date;
 }
 
 export interface SubmitOptions {
   idempotencyKey: string;
   ttlMs: number;
+  /// Called after a NEW submission commits (never on replay), e.g. to notify
+  /// Telegram. Failures here must not fail the submission.
+  onAccepted?: (
+    record: FeedbackRecord,
+    attachments: NonNullable<FeedbackInput["attachments"]>,
+  ) => Promise<void>;
 }
 
 const feedbackPath = (id: string) => `feedback/${id}`;
@@ -155,20 +188,34 @@ export async function submitFeedback(
   requestId: string,
   opts: SubmitOptions,
 ): Promise<FeedbackResult> {
-  const input = feedbackInputSchema.parse(raw);
+  // safeParse instead of parse: a raw ZodError is not an AppError, so the
+  // router mapped invalid user input to 500 Internal instead of 400.
+  const validation = feedbackInputSchema.safeParse(raw);
+  if (!validation.success) {
+    throw badRequest(
+      `Invalid feedback: ${validation.error.issues
+        .map((i) => `${i.path.join(".") || "body"}: ${i.message}`)
+        .join("; ")}`,
+    );
+  }
+  const parsed = validation.data;
+  const { attachments, ...input } = parsed;
   const key = idemPath(`feedback:${identity.uid}:${opts.idempotencyKey}`);
-  const requestHash = hashRequest(input);
+  const requestHash = hashRequest(parsed);
   const now = new Date();
 
-  return store.runTransaction(async (tx) => {
+  const outcome = await store.runTransaction(async (tx) => {
     // ---- READ PHASE ----
     const existing = await tx.get<IdemRecord>(key);
     if (existing && new Date(existing.expiresAt).getTime() > now.getTime()) {
       if (existing.requestHash === requestHash) {
         return {
-          feedbackId: existing.response.feedbackId,
-          referenceId: existing.response.referenceId,
-          status: "replayed",
+          result: {
+            feedbackId: existing.response.feedbackId,
+            referenceId: existing.response.referenceId,
+            status: "replayed" as const,
+          },
+          record: null,
         };
       }
       throw conflict("Idempotency key reused with a different request");
@@ -187,6 +234,16 @@ export async function submitFeedback(
     };
     const record: FeedbackRecord = {
       ...input,
+      ...(attachments && attachments.length > 0
+        ? {
+            attachmentMeta: attachments.map((a) => ({
+              kind: a.kind,
+              mime: a.mime,
+              name: a.name,
+              bytes: Buffer.byteLength(a.dataBase64, "base64"),
+            })),
+          }
+        : {}),
       feedbackId,
       referenceId,
       uid: identity.uid,
@@ -212,9 +269,19 @@ export async function submitFeedback(
       requestHash,
       response: result,
       expiresAt: new Date(now.getTime() + opts.ttlMs).toISOString(),
+      expireAt: new Date(now.getTime() + opts.ttlMs),
     } satisfies IdemRecord);
-    return result;
+    return { result, record };
   });
+
+  if (outcome.record && opts.onAccepted) {
+    try {
+      await opts.onAccepted(outcome.record, attachments ?? []);
+    } catch {
+      // Notification is best effort: the report is already persisted.
+    }
+  }
+  return outcome.result;
 }
 
 // Audit is written after the transaction commits (never inside it).
@@ -311,50 +378,59 @@ export async function updateAdminFeedback(
   patch: AdminFeedbackPatch,
   requestId: string,
 ): Promise<FeedbackRecord> {
-  const current = await store.get<FeedbackRecord>(feedbackPath(feedbackId));
-  if (!current) throw notFound();
+  // Precompute the non-deterministic values outside the transaction: the
+  // store contract allows the callback to run more than once.
   const now = new Date().toISOString();
-  const next: FeedbackRecord = {
-    ...current,
-    updatedAt: now,
-    statusHistory: [...(current.statusHistory ?? [])],
-    responses: [...(current.responses ?? [])],
-    internalNotes: [...(current.internalNotes ?? [])],
-  };
-  if (patch.status && patch.status !== current.status) {
-    next.status = patch.status;
-    next.statusHistory = [
-      ...next.statusHistory,
-      {
-        previousStatus: current.status,
-        newStatus: patch.status,
-        changedBy: identity.uid,
-        timestamp: now,
-      },
-    ].slice(-50);
-    if (patch.status === "resolved") next.resolvedAt = now;
-  }
-  if (patch.priority) next.priority = patch.priority;
-  if (patch.response) {
-    const response: AdminResponse = {
-      responseId: randomUUID(),
-      senderType: "admin",
-      message: patch.response,
-      adminId: identity.uid,
-      createdAt: now,
+  const responseId = randomUUID();
+  const noteId = randomUUID();
+  // Read-modify-write used to be non-transactional: two admins editing the
+  // same report concurrently silently lost one update.
+  const next = await store.runTransaction(async (tx) => {
+    const current = await tx.get<FeedbackRecord>(feedbackPath(feedbackId));
+    if (!current) throw notFound();
+    const updated: FeedbackRecord = {
+      ...current,
+      updatedAt: now,
+      statusHistory: [...(current.statusHistory ?? [])],
+      responses: [...(current.responses ?? [])],
+      internalNotes: [...(current.internalNotes ?? [])],
     };
-    next.responses = [...next.responses, response].slice(-50);
-  }
-  if (patch.internalNote) {
-    const note: InternalNote = {
-      noteId: randomUUID(),
-      adminId: identity.uid,
-      content: patch.internalNote,
-      createdAt: now,
-    };
-    next.internalNotes = [...next.internalNotes, note].slice(-50);
-  }
-  await store.set(feedbackPath(feedbackId), next);
+    if (patch.status && patch.status !== current.status) {
+      updated.status = patch.status;
+      updated.statusHistory = [
+        ...updated.statusHistory,
+        {
+          previousStatus: current.status,
+          newStatus: patch.status,
+          changedBy: identity.uid,
+          timestamp: now,
+        },
+      ].slice(-50);
+      if (patch.status === "resolved") updated.resolvedAt = now;
+    }
+    if (patch.priority) updated.priority = patch.priority;
+    if (patch.response) {
+      const response: AdminResponse = {
+        responseId,
+        senderType: "admin",
+        message: patch.response,
+        adminId: identity.uid,
+        createdAt: now,
+      };
+      updated.responses = [...updated.responses, response].slice(-50);
+    }
+    if (patch.internalNote) {
+      const note: InternalNote = {
+        noteId,
+        adminId: identity.uid,
+        content: patch.internalNote,
+        createdAt: now,
+      };
+      updated.internalNotes = [...updated.internalNotes, note].slice(-50);
+    }
+    tx.set(feedbackPath(feedbackId), updated);
+    return updated;
+  });
   await writeAudit(store, {
     actorUid: identity.uid,
     action: "feedback.update",

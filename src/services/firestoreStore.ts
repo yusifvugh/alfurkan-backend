@@ -20,6 +20,9 @@ export function makeFirestoreStore(db: Firestore): Store {
       let q: FirebaseFirestore.Query = db.collection(collection);
       for (const [f, op, v] of opts?.where ?? []) q = q.where(f, op, v as never);
       if (opts?.order) q = q.orderBy(opts.order[0], opts.order[1]);
+      // Cursors were part of the Store contract but silently ignored here, so
+      // every paginated query (feedback lists, invitations) repeated page 1.
+      if (opts?.startAfter) q = q.startAfter(...opts.startAfter);
       if (opts?.limit) q = q.limit(opts.limit);
       const snap = await q.get();
       return snap.docs.map((d) => d.data());

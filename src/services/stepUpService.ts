@@ -24,6 +24,8 @@ export interface StepUpChallenge {
   status: "issued" | "consumed" | "expired";
   createdAt: string;
   expiresAt: string;
+  /// Timestamp حقيقي لسياسة TTL (انظر idempotencyService).
+  expireAt?: Date;
   consumedAt?: string;
 }
 
@@ -47,6 +49,7 @@ export async function issueChallenge(
     status: "issued",
     createdAt: now.toISOString(),
     expiresAt: new Date(now.getTime() + deps.windowMs).toISOString(),
+    expireAt: new Date(now.getTime() + deps.windowMs),
   };
   await store.set(`admin_step_up_challenges/${ch.challengeId}`, ch);
   return ch;

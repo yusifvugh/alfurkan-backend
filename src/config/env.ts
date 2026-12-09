@@ -23,6 +23,9 @@ const schema = z
     // App Check is recommended but optional: the owner may run the beta
     // without registering the app in the App Check console.
     REQUIRE_APP_CHECK: bool(true),
+    // Optional Telegram notifications for new feedback (token stays server-side).
+    TELEGRAM_BOT_TOKEN: z.string().optional(),
+    TELEGRAM_CHAT_ID: z.string().optional(),
     EXPECTED_FIREBASE_PROJECT_ID: z.string().min(1),
     STEP_UP_WINDOW_MINUTES: int(5),
     RATE_LIMIT_FEEDBACK_PER_DAY: int(10),

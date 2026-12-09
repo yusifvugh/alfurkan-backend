@@ -49,15 +49,20 @@ npm run verify           # typecheck + tests + build
 ## Operational notes
 
 - **TTL:** `idempotency/*`, `rate_limits/*` and expired
-  `admin_step_up_challenges/*` documents carry an `expiresAt` field but are not
-  deleted by code. Configure Firestore TTL policies on `expiresAt` for those
-  collections (or add a cron cleanup) so storage stays bounded.
-- **CORS:** the API does not emit CORS headers. Serve the admin dashboard from
-  the same origin, or add an allow-listed origin at the edge/proxy.
+  `admin_step_up_challenges/*` documents carry `expiresAt` (ISO string, used by
+  code) and `expireAt` (a real Timestamp, written for Firestore TTL). Configure
+  Firestore TTL policies on **`expireAt`** for those three collection groups
+  (Firestore TTL ignores string fields). Documents written before this field was
+  introduced have no `expireAt` and will not be auto-deleted.
+- **CORS:** the API emits CORS headers only for origins listed in
+  `ALLOWED_ORIGIN` (comma-separated), and answers `OPTIONS` preflight before
+  authentication. The admin dashboard can also be served from the same origin.
 - **Outbox:** email delivery is at-least-once; a crash between provider success
   and the status write can resend an invitation email.
-- **Cron:** `/cron/*` handlers require the `x-cron-secret` header and are meant
-  to be called by Vercel Cron only.
+- **Cron:** `/cron/*` handlers require `x-cron-secret` or Vercel's
+  `Authorization: Bearer <CRON_SECRET>`. Entry points exist at
+  `api/cron/email.ts` and `api/cron/admin_action.ts`; add matching `crons`
+  entries in `vercel.json` (the allowed schedule depends on the Vercel plan).
 
 ## Release management
 

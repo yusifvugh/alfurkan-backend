@@ -16,6 +16,8 @@ export interface EmailResult {
 
 export interface EmailProvider {
   readonly name: "noop" | "resend";
+  /// هل هذا المحوّل يسلّم البريد فعلًا؟ (noop لا يسلّم شيئًا)
+  readonly delivers: boolean;
   send(req: EmailRequest): Promise<EmailResult>;
 }
 
@@ -23,6 +25,7 @@ export interface EmailProvider {
 // Used by default and in tests so no real invitation email is ever sent.
 class NoopEmailProvider implements EmailProvider {
   readonly name = "noop" as const;
+  readonly delivers = false;
   async send(): Promise<EmailResult> {
     return { providerMessageId: "noop" };
   }
@@ -31,6 +34,7 @@ class NoopEmailProvider implements EmailProvider {
 // Resend adapter. Only constructed when RESEND_API_KEY is configured.
 class ResendEmailProvider implements EmailProvider {
   readonly name = "resend" as const;
+  readonly delivers = true;
   constructor(
     private readonly apiKey: string,
     private readonly from: string,

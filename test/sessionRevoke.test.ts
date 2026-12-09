@@ -15,6 +15,13 @@ describe("session revocation semantics", () => {
       createdAt: "t",
       updatedAt: "t",
     });
+    await deps.store.set("admin_memberships/target-9", {
+      uid: "target-9",
+      status: "active",
+      roleTemplate: "support_agent",
+      createdAt: "t",
+      updatedAt: "t",
+    });
     const actor = identity({ uid: "owner-1" });
     const ch = await issueChallenge(deps.store, actor, "admin.revoke_sessions", "admin:target-9", { windowMs: 60_000 });
 
@@ -42,6 +49,13 @@ describe("session revocation semantics", () => {
       uid: "owner-1",
       status: "active",
       roleTemplate: "owner",
+      createdAt: "t",
+      updatedAt: "t",
+    });
+    await deps.store.set("admin_memberships/target-9", {
+      uid: "target-9",
+      status: "active",
+      roleTemplate: "support_agent",
       createdAt: "t",
       updatedAt: "t",
     });

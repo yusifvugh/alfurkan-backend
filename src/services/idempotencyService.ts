@@ -16,6 +16,9 @@ interface IdemRecord {
   status: number;
   createdAt: string;
   expiresAt: string;
+  /// Timestamp حقيقي (Date → Firestore Timestamp) لسياسة TTL؛
+  /// expiresAt النصي لا تفهمه Firestore TTL.
+  expireAt?: Date;
 }
 
 // Runs fn inside a transaction with idempotency. Read-before-write; deterministic.
@@ -41,6 +44,7 @@ export async function runIdempotent<T>(
       status: 200,
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + ttlMs).toISOString(),
+      expireAt: new Date(now + ttlMs),
     };
     tx.set(idemPath(key), rec);
     return result;
