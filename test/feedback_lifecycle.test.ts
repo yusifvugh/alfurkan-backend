@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { makeAppHandler } from "../src/routes/handlers.js";
 import {
   FakeTokenVerifier,
+  makeConfig,
   makeDeps,
   verifiedToken,
   authHeaders,
@@ -176,5 +177,60 @@ describe("feedback lifecycle", () => {
       headers: { "x-firebase-appcheck": "ac" },
     });
     expect(res.statusCode).toBe(401);
+  });
+});
+
+
+describe("feedback -> Telegram", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("forwards attachments without persisting their bytes", async () => {
+    const fetchMock = vi.fn(
+      async (_input: unknown, _init?: RequestInit) =>
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const d = makeDeps({
+      config: makeConfig({
+        TELEGRAM_BOT_TOKEN: "123:abc",
+        TELEGRAM_CHAT_ID: "8206402839",
+      }),
+      tokenVerifier: new FakeTokenVerifier(
+        new Map([["ta", verifiedToken({ uid: "user-a" })]]),
+      ),
+    });
+    const secret = Buffer.from("fake-image-bytes-123").toString("base64");
+    const res = await submit(d, "ta", {
+      ...body,
+      attachments: [
+        { kind: "image", mime: "image/jpeg", name: "shot.jpg", dataBase64: secret },
+      ],
+    });
+    expect(res.statusCode).toBe(202);
+    const row = d.store.rows("feedback")[0]!;
+    expect(JSON.stringify(row)).not.toContain(secret);
+    expect((row["attachmentMeta"] as Array<{ bytes: number }>)[0]!.bytes).toBe(
+      Buffer.from(secret, "base64").length,
+    );
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes("/sendMessage"))).toBe(true);
+    expect(urls.some((u) => u.includes("/sendPhoto"))).toBe(true);
+  });
+
+  it("still accepts the report when Telegram is down", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => {
+      throw new Error("telegram down");
+    }));
+    const d = makeDeps({
+      config: makeConfig({
+        TELEGRAM_BOT_TOKEN: "123:abc",
+        TELEGRAM_CHAT_ID: "1",
+      }),
+      tokenVerifier: new FakeTokenVerifier(
+        new Map([["ta", verifiedToken({ uid: "user-a" })]]),
+      ),
+    });
+    const res = await submit(d);
+    expect(res.statusCode).toBe(202);
   });
 });

@@ -23,6 +23,10 @@ import {
   FEEDBACK_PRIORITIES,
 } from "../services/feedbackService.js";
 import { getRelease, updateRelease } from "../services/releaseService.js";
+import {
+  notifyFeedbackTelegram,
+  telegramConfig,
+} from "../services/telegramService.js";
 import { writeAudit } from "../services/auditService.js";
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
 import { respondWith } from "../http/respond.js";
@@ -293,6 +297,11 @@ async function submitFeedbackHandler(ctx: Ctx) {
   const result = await submitFeedback(ctx.deps.store, ctx.identity, ctx.body, ctx.requestId, {
     idempotencyKey: key,
     ttlMs: 24 * HOUR_MS,
+    onAccepted: async (record, attachments) => {
+      const cfg = telegramConfig(ctx.deps.config);
+      if (!cfg) return;
+      await notifyFeedbackTelegram(cfg, record, attachments);
+    },
   });
   await auditFeedback(ctx.deps.store, ctx.identity, result.feedbackId, ctx.requestId);
   return respondWith(202, result);

@@ -62,6 +62,23 @@ const feedbackInputSchema = z.object({
       message: "diagnostics: at most 20 entries",
     })
     .optional(),
+  // Small, compressed media only: the JSON body must stay under the host's
+  // request limit. The bot token lives on the server, never in the app.
+  attachments: z
+    .array(
+      z.object({
+        kind: z.enum(["image", "video"]),
+        mime: z.string().trim().min(3).max(60),
+        name: z.string().trim().min(1).max(120),
+        dataBase64: z.string().min(1).max(1_000_000),
+      }),
+    )
+    .max(3)
+    .refine(
+      (list) => list.reduce((n, a) => n + a.dataBase64.length, 0) <= 2_200_000,
+      { message: "attachments: total payload too large" },
+    )
+    .optional(),
 });
 export type FeedbackInput = z.infer<typeof feedbackInputSchema>;
 
@@ -94,7 +111,15 @@ export interface InternalNote {
   createdAt: string;
 }
 
-export interface FeedbackRecord extends FeedbackInput {
+export interface AttachmentMeta {
+  kind: "image" | "video";
+  mime: string;
+  name: string;
+  bytes: number;
+}
+
+export interface FeedbackRecord extends Omit<FeedbackInput, "attachments"> {
+  attachmentMeta?: AttachmentMeta[];
   feedbackId: string;
   referenceId: string;
   uid: string;
@@ -130,6 +155,12 @@ interface IdemRecord {
 export interface SubmitOptions {
   idempotencyKey: string;
   ttlMs: number;
+  /// Called after a NEW submission commits (never on replay), e.g. to notify
+  /// Telegram. Failures here must not fail the submission.
+  onAccepted?: (
+    record: FeedbackRecord,
+    attachments: NonNullable<FeedbackInput["attachments"]>,
+  ) => Promise<void>;
 }
 
 const feedbackPath = (id: string) => `feedback/${id}`;
@@ -155,20 +186,24 @@ export async function submitFeedback(
   requestId: string,
   opts: SubmitOptions,
 ): Promise<FeedbackResult> {
-  const input = feedbackInputSchema.parse(raw);
+  const parsed = feedbackInputSchema.parse(raw);
+  const { attachments, ...input } = parsed;
   const key = idemPath(`feedback:${identity.uid}:${opts.idempotencyKey}`);
-  const requestHash = hashRequest(input);
+  const requestHash = hashRequest(parsed);
   const now = new Date();
 
-  return store.runTransaction(async (tx) => {
+  const outcome = await store.runTransaction(async (tx) => {
     // ---- READ PHASE ----
     const existing = await tx.get<IdemRecord>(key);
     if (existing && new Date(existing.expiresAt).getTime() > now.getTime()) {
       if (existing.requestHash === requestHash) {
         return {
-          feedbackId: existing.response.feedbackId,
-          referenceId: existing.response.referenceId,
-          status: "replayed",
+          result: {
+            feedbackId: existing.response.feedbackId,
+            referenceId: existing.response.referenceId,
+            status: "replayed" as const,
+          },
+          record: null,
         };
       }
       throw conflict("Idempotency key reused with a different request");
@@ -187,6 +222,16 @@ export async function submitFeedback(
     };
     const record: FeedbackRecord = {
       ...input,
+      ...(attachments && attachments.length > 0
+        ? {
+            attachmentMeta: attachments.map((a) => ({
+              kind: a.kind,
+              mime: a.mime,
+              name: a.name,
+              bytes: Buffer.byteLength(a.dataBase64, "base64"),
+            })),
+          }
+        : {}),
       feedbackId,
       referenceId,
       uid: identity.uid,
@@ -213,8 +258,17 @@ export async function submitFeedback(
       response: result,
       expiresAt: new Date(now.getTime() + opts.ttlMs).toISOString(),
     } satisfies IdemRecord);
-    return result;
+    return { result, record };
   });
+
+  if (outcome.record && opts.onAccepted) {
+    try {
+      await opts.onAccepted(outcome.record, attachments ?? []);
+    } catch {
+      // Notification is best effort: the report is already persisted.
+    }
+  }
+  return outcome.result;
 }
 
 // Audit is written after the transaction commits (never inside it).
