@@ -14,6 +14,8 @@ import {
 import type { InvitationCrypto } from "./services/invitationService.js";
 import type { Handler } from "./http/types.js";
 import { resolveRequestPath } from "./http/requestPath.js";
+import { resolveRequestId } from "./lib/context.js";
+import { sendJson } from "./http/respond.js";
 
 const KEY_VERSION = 1;
 const RETAINED_KEY_VERSIONS = [1];
@@ -42,14 +44,100 @@ export function buildDeps(config: AppConfig = loadConfig()): Deps {
   };
 }
 
+// Lazy, failure-safe initialization. Previously buildDeps() ran at module
+// load, so any environment problem (missing FIREBASE_PROJECT_ID, malformed
+// FIREBASE_SERVICE_ACCOUNT_JSON, project mismatch) crashed the serverless
+// function before it could answer — Vercel reported an opaque
+// FUNCTION_INVOCATION_FAILED 500 for every route. Now init failures surface
+// as a diagnosable 503 JSON body (no secret values), and /health answers
+// even while misconfigured.
+let cachedAppHandler: Handler | null = null;
+let cachedCronHandlers: Record<string, Handler> | null = null;
+let initError: unknown = null;
 
-const baseHandler = makeAppHandler(buildDeps());
+function logInitError(err: unknown): void {
+  // Error messages from config validation / JSON parsing never embed
+  // secret values; log name+message only, never the environment.
+  const e = err instanceof Error ? err : new Error(String(err));
+  console.error(JSON.stringify({
+    level: "error",
+    msg: "backend_init_failed",
+    errorName: e.name,
+    errorMessage: e.message,
+    ts: new Date().toISOString(),
+  }));
+}
+
+function misconfigured(req: { headers: Record<string, string | string[] | undefined> }, res: Parameters<Handler>[1]) {
+  const requestId = resolveRequestId(req.headers);
+  return sendJson(res, 503, {
+    code: "service_unavailable",
+    message: "Backend is misconfigured (check server environment variables)",
+    requestId,
+  });
+}
+
+function getAppHandler(): Handler | null {
+  if (cachedAppHandler) return cachedAppHandler;
+  if (initError) return null;
+  try {
+    cachedAppHandler = makeAppHandler(buildDeps());
+    return cachedAppHandler;
+  } catch (err) {
+    initError = err;
+    logInitError(err);
+    return null;
+  }
+}
+
+function getCronHandler(kind: "email" | "admin_action"): Handler | null {
+  try {
+    cachedCronHandlers ??= {};
+    return (cachedCronHandlers[kind] ??= makeCronHandler(buildDeps(), kind));
+  } catch (err) {
+    if (!initError) {
+      initError = err;
+      logInitError(err);
+    }
+    return null;
+  }
+}
+
+// Liveness probe that never touches Firebase: 200 when the environment is
+// valid, 503 (still JSON) when it is not.
+function healthHandler(req: Parameters<Handler>[0], res: Parameters<Handler>[1]) {
+  const requestId = resolveRequestId(req.headers);
+  // Actually attempt full initialization so misconfiguration (e.g. malformed
+  // service-account JSON) is reported, not just schema validity.
+  const configured = getAppHandler() !== null;
+  return sendJson(res, configured ? 200 : 503, {
+    status: configured ? "ok" : "misconfigured",
+    service: "alfurkan-backend",
+    time: new Date().toISOString(),
+    requestId,
+  });
+}
 
 // Default export: the /api/v1 application router (public + admin).
-const handler: Handler = (req, res) => baseHandler({ ...req, url: resolveRequestPath(req.url) }, res);
+const handler: Handler = (req, res) => {
+  const url = resolveRequestPath(req.url);
+  if ((req.method ?? "GET").toUpperCase() === "GET" && url === "/health") {
+    return healthHandler(req, res);
+  }
+  const baseHandler = getAppHandler();
+  if (!baseHandler) return misconfigured(req, res);
+  return baseHandler({ ...req, url }, res);
+};
 
 export default handler;
 
-// Protected background dispatchers (Vercel Cron). Never deployed here.
-export const cronEmail = makeCronHandler(buildDeps(), "email");
-export const cronAdminAction = makeCronHandler(buildDeps(), "admin_action");
+// Protected background dispatchers (Vercel Cron), each lazily initialized
+// so a config failure yields the same diagnosable 503 instead of a crash.
+export const cronEmail: Handler = (req, res) => {
+  const h = getCronHandler("email");
+  return h ? h(req, res) : misconfigured(req, res);
+};
+export const cronAdminAction: Handler = (req, res) => {
+  const h = getCronHandler("admin_action");
+  return h ? h(req, res) : misconfigured(req, res);
+};
