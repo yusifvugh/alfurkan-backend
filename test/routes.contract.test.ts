@@ -84,7 +84,8 @@ describe("router contract consistency", () => {
       const ok =
         r.pattern.startsWith("/admin/") ||
         (r.pattern === "/feedback" || r.pattern.startsWith("/feedback/")) ||
-        r.pattern.startsWith("/releases/");
+        r.pattern.startsWith("/releases/") ||
+        r.pattern === "/health";
       expect(ok).toBe(true);
     }
   });

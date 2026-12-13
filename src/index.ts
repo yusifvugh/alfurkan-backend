@@ -119,13 +119,13 @@ function healthHandler(req: Parameters<Handler>[0], res: Parameters<Handler>[1])
 }
 
 // Default export: the /api/v1 application router (public + admin).
-const handler: Handler = (req, res) => {
+const handler: Handler = async (req, res) => {
   const url = resolveRequestPath(req.url);
   if ((req.method ?? "GET").toUpperCase() === "GET" && url === "/health") {
-    return healthHandler(req, res);
+    return await healthHandler(req, res);
   }
   const baseHandler = getAppHandler();
-  if (!baseHandler) return misconfigured(req, res);
+  if (!baseHandler) return await misconfigured(req, res);
   return baseHandler({ ...req, url }, res);
 };
 
@@ -133,11 +133,11 @@ export default handler;
 
 // Protected background dispatchers (Vercel Cron), each lazily initialized
 // so a config failure yields the same diagnosable 503 instead of a crash.
-export const cronEmail: Handler = (req, res) => {
+export const cronEmail: Handler = async (req, res) => {
   const h = getCronHandler("email");
-  return h ? h(req, res) : misconfigured(req, res);
+  return h ? h(req, res) : await misconfigured(req, res);
 };
-export const cronAdminAction: Handler = (req, res) => {
+export const cronAdminAction: Handler = async (req, res) => {
   const h = getCronHandler("admin_action");
-  return h ? h(req, res) : misconfigured(req, res);
+  return h ? h(req, res) : await misconfigured(req, res);
 };
