@@ -11,7 +11,7 @@
     { "source": "/api/v1/(.*)", "destination": "/api/index" }
   ],
   "crons": [
-    { "path": "/api/cron/email", "schedule": "*/5 * * * *" },
-    { "path": "/api/cron/admin_action", "schedule": "*/5 * * * *" }
+    { "path": "/api/cron/email", "schedule": "0 0 * * *" },
+    { "path": "/api/cron/admin_action", "schedule": "0 0 * * *" }
   ]
 }

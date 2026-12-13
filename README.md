@@ -62,9 +62,14 @@ npm run verify           # typecheck + tests + build
   and the status write can resend an invitation email.
 - **Cron:** `/cron/*` handlers require `x-cron-secret` or Vercel's
   `Authorization: Bearer <CRON_SECRET>`. Entry points exist at
-  `api/cron/email.ts` and `api/cron/admin_action.ts`, and `vercel.json`
-  schedules both every 5 minutes (sub-daily schedules may require a paid
-  Vercel plan; without the schedule the outboxes never drain).
+  `api/cron/email.ts` and `api/cron/admin_action.ts`. Vercel Hobby only
+  allows **daily** schedules — a sub-daily expression (`*/5 * * * *`)
+  fails deployment validation — so `vercel.json` schedules both jobs
+  daily (`0 0 * * *`) as a backstop. For every-5-minutes dispatch, add
+  the `CRON_SECRET` repository secret and the GitHub Actions workflow in
+  `.github/workflows/cron-dispatch.yml` takes over (it no-ops cleanly
+  until the secret exists). On a Pro plan you may switch `vercel.json`
+  back to `*/5 * * * *` and delete the workflow.
 
 ## Release management
 

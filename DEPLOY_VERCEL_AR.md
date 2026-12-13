@@ -49,9 +49,13 @@
    > سبب الحذر: `normalizePath` يعتمد على `req.url` الأصلي. لو الـrewrite
    > غيّر المسار، اجعل الدالة catch-all (`api/[...path].ts`) بدلًا منها.
 5. Vercel Cron: `api/cron/email.ts` و`api/cron/admin_action.ts` يعيدان تصدير
-   `cronEmail`/`cronAdminAction`، و`vercel.json` يجدولهما كل 5 دقائق مع
-   `CRON_SECRET` (Vercel يبعثه تلقائيًا في `Authorization`). الجداول تحت اليومية
-   قد تحتاج خطة Vercel مدفوعة؛ بدون الجدولة لن تُفرَّغ صناديق الصادر أبدًا.
+   `cronEmail`/`cronAdminAction`. خطة Hobby تسمح بالجداول اليومية فقط — أي
+   تعبير أكثر تكرارًا من يومي (مثل `*/5 * * * *`) **يُفشل تحقق النشر كله** —
+   لذا `vercel.json` يجدولهما يوميًا (`0 0 * * *`) كشبكة أمان مع
+   `CRON_SECRET` (Vercel يبعثه تلقائيًا في `Authorization`). للإرسال كل 5 دقائق:
+   أضف سر `CRON_SECRET` في إعدادات GitHub (Settings ← Secrets ← Actions)
+   ودَع GitHub Actions (`cron-dispatch.yml`) يوزّع المهام؛ بدونه تبقى الجدولة
+   اليومية وحدها العاملة.
 6. بعد النشر: `https://<project>.vercel.app/api/v1/...`.
 
 ## 4) ربط التطبيق

@@ -1,0 +1,30 @@
+name: Cron dispatch (outbox)
+
+# Vercel Hobby only allows daily cron schedules, so vercel.json uses a
+# daily backstop. This workflow drains the outboxes every 5 minutes.
+# Requires the CRON_SECRET repository secret (Settings -> Secrets and
+# variables -> Actions). Without it the workflow exits cleanly and the
+# daily Vercel cron remains the only dispatcher.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch outbox jobs
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then
+            echo "CRON_SECRET secret not configured; skipping (daily Vercel cron still applies)."
+            exit 0
+          fi
+          curl -fsS -m 30 -H "Authorization: Bearer $CRON_SECRET" \
+            https://alfurkan-backend.vercel.app/api/cron/email
+          echo
+          curl -fsS -m 30 -H "Authorization: Bearer $CRON_SECRET" \
+            https://alfurkan-backend.vercel.app/api/cron/admin_action
+          echo
