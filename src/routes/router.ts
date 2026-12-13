@@ -10,6 +10,7 @@ import type { EmailProvider } from "../services/emailProvider.js";
 import type { AdminActions } from "../services/adminActions.js";
 import { resolveRequestId } from "../lib/context.js";
 import { toErrorResponse } from "../lib/errors.js";
+import { createLogger } from "../lib/logger.js";
 import { sendJson, isStatusResult } from "../http/respond.js";
 import type { VercelRequestLike, VercelResponseLike } from "../http/types.js";
 
@@ -55,6 +56,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 }
 
 export function createRouter(routes: Route[], deps: Deps) {
+  const logger = createLogger();
   const authDeps = {
     tokenVerifier: deps.tokenVerifier,
     expectedProject: deps.config.EXPECTED_FIREBASE_PROJECT_ID,
@@ -97,6 +99,11 @@ export function createRouter(routes: Route[], deps: Deps) {
       return sendJson(res, 200, result);
     } catch (err) {
       const { status, body } = toErrorResponse(err, requestId);
+      // Structured, redacted server-side logging (previously 5xx responses
+      // left no trace). Only safe fields: request id, status, error code.
+      const meta = { requestId, status, code: body.code };
+      if (status >= 500) logger.error("request_failed", meta);
+      else logger.warn("request_rejected", meta);
       return sendJson(res, status, body);
     }
   };

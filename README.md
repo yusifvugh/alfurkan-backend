@@ -13,7 +13,7 @@ src/
   services/         auth, membership, MFA, step-up, invitations, devices,
                     feedback, idempotency, rate limit, outbox, audit
   domain/           roles/permissions and membership types
-  firebase/admin.ts Firebase Admin adapters (token, App Check, Auth, Firestore)
+  firebase/admin.ts Firebase Admin adapters (token verifier, Auth, Firestore)
   config/env.ts     zod-validated environment
   lib/              errors, crypto, validation, logging, request context
 test/               unit + contract tests (vitest) and Firestore emulator tests
@@ -32,9 +32,10 @@ npm run verify           # typecheck + tests + build
 
 ## Security model
 
-- Every request: App Check token verified, then a Firebase ID token
-  (revocation-aware), then project-id check. Identity comes only from the
-  verified token.
+- Every protected request: a Firebase ID token (revocation-aware), then a
+  project-id check. Identity comes only from the verified token. App Check
+  is **not** enforced (removed by product decision; the header is accepted
+  but ignored) — do not rely on it for authorization.
 - Authorization is server-side: role templates map to permissions in
   `src/domain/roles.ts`; clients never send permissions.
 - MFA completion requires a real TOTP factor and a fresh `auth_time`.
@@ -61,13 +62,14 @@ npm run verify           # typecheck + tests + build
   and the status write can resend an invitation email.
 - **Cron:** `/cron/*` handlers require `x-cron-secret` or Vercel's
   `Authorization: Bearer <CRON_SECRET>`. Entry points exist at
-  `api/cron/email.ts` and `api/cron/admin_action.ts`; add matching `crons`
-  entries in `vercel.json` (the allowed schedule depends on the Vercel plan).
+  `api/cron/email.ts` and `api/cron/admin_action.ts`, and `vercel.json`
+  schedules both every 5 minutes (sub-daily schedules may require a paid
+  Vercel plan; without the schedule the outboxes never drain).
 
 ## Release management
 
-- `GET /releases/{platform}` — public (App Check only) release info used by the
-  mobile update check. Returns `null` when nothing is published.
+- `GET /releases/{platform}` — public (no authentication at all) release info
+  used by the mobile update check. Returns `null` when nothing is published.
 - `GET /admin/releases/{platform}` / `PUT /admin/releases/{platform}` —
   admin read/write (`release.read` / `release.write`), stored at
   `app_releases/{platform}` in Firestore.

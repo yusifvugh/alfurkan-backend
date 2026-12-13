@@ -4,15 +4,15 @@ import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
 import { writeAudit } from "./auditService.js";
 
-// Finite server-side allowlist of sensitive operations.
+// Finite server-side allowlist of sensitive operations. Only operations
+// with a consuming route may be issued a challenge; previously
+// admin.role_update/suspend/transfer_owner were issuable but had no
+// consumer, which invited confusion and dead-end client flows.
 export const SENSITIVE_OPERATIONS = [
   "invite.create",
   "invite.revoke",
   "invite.resend",
-  "admin.role_update",
-  "admin.suspend",
   "admin.revoke_sessions",
-  "admin.transfer_owner",
 ] as const;
 export type SensitiveOperation = (typeof SENSITIVE_OPERATIONS)[number];
 

@@ -14,8 +14,8 @@
 | `INVITATION_AES_KEY` | نعم في الإنتاج | مفتاح 32 بايت base64 |
 | `ALLOWED_ORIGIN` | للعملاء الويب فقط | تطبيق الإدارة Flutter لا يحتاج CORS |
 | `TELEGRAM_BOT_TOKEN` | اختياري | توكن بوت البلاغات — لا تضعه في التطبيق أو Git |
-| `TELEGRAM_CHAT_ID` | اختياري | محادثة المطوّر التي تستقبل البلاغات (8206402839) |
-| `REQUIRE_APP_CHECK` | اختياري | `false` لتعطيل App Check في البيتا |
+| `TELEGRAM_CHAT_ID` | اختياري | معرّف محادثة المطوّر التي تستقبل البلاغات |
+| App Check | — | **غير مُنفَّذ بقرار منتج**: الهيدر `X-Firebase-AppCheck` مقبول لكنه يُتجاهل؛ لا تعتمد عليه في الأمان (لا يوجد متغير `REQUIRE_APP_CHECK`) |
 | `EMAIL_PROVIDER` + `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | اختياري | `noop` افتراضيًا |
 | `INVITE_ACTION_URL` / `INVITE_LINK_DOMAIN` | اختياري | روابط الدعوات |
 
@@ -26,8 +26,8 @@
 
 1. Firestore مفعّل، والقواعد `firestore.rules` (رفض كل وصول من العميل).
 2. Authentication: Google مفعّل (لتطبيق الإدارة).
-3. App Check: تطبيق Android لتطبيق الإدارة مسجَّل بـPlay Integrity (تحتاج
-   SHA-1/SHA-256 في إعدادات التطبيق) + أي عميل ويب عند الحاجة.
+3. App Check: غير مُنفَّذ حاليًا بقرار منتج (الهيدر يُتجاهل). تسجيل التطبيق
+   في كونسول App Check اختياري تمامًا ولا يؤثر في أي شيء.
 4. الحساب الأول: وثيقة `admin_memberships/{uid}` بدور `owner`.
 
 ## 3) إعداد Vercel
@@ -48,9 +48,10 @@
    ```
    > سبب الحذر: `normalizePath` يعتمد على `req.url` الأصلي. لو الـrewrite
    > غيّر المسار، اجعل الدالة catch-all (`api/[...path].ts`) بدلًا منها.
-5. Vercel Cron (اختياري): `api/cron/email.ts` و`api/cron/admin_action.ts`
-   يعيدان تصدير `cronEmail`/`cronAdminAction`، وجدولهم في `vercel.json`،
-   مع `CRON_SECRET` (Vercel يبعثه تلقائيًا في `Authorization`).
+5. Vercel Cron: `api/cron/email.ts` و`api/cron/admin_action.ts` يعيدان تصدير
+   `cronEmail`/`cronAdminAction`، و`vercel.json` يجدولهما كل 5 دقائق مع
+   `CRON_SECRET` (Vercel يبعثه تلقائيًا في `Authorization`). الجداول تحت اليومية
+   قد تحتاج خطة Vercel مدفوعة؛ بدون الجدولة لن تُفرَّغ صناديق الصادر أبدًا.
 6. بعد النشر: `https://<project>.vercel.app/api/v1/...`.
 
 ## 4) ربط التطبيق
@@ -65,6 +66,6 @@
 ## 5) اختبار سريع بعد النشر
 
 ```sh
-curl -s https://<project>.vercel.app/api/v1/releases/android   # يفشل 403 بدون App Check (متوقع)
+curl -s https://<project>.vercel.app/api/v1/releases/android   # 200 مع JSON null لو لم يُنشر إصدار بعد
 npm run test:emulator                                          # محليًا
 ```

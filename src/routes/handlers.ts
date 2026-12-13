@@ -324,7 +324,7 @@ export function buildRoutes(deps: Deps): Route[] {
     { method: "POST", pattern: "/admin/invitations/{invitationId}/revoke", policy: "active_admin", permission: "admins.manage", handler: revokeInvitationHandler },
     { method: "POST", pattern: "/admin/invitations/{invitationId}/resend", policy: "active_admin", permission: "admins.manage", handler: resendInvitationHandler },
     { method: "POST", pattern: "/admin/admins/{adminId}/revoke-sessions", policy: "active_admin", permission: "admins.revoke", handler: revokeSessionsHandler },
-    { method: "GET", pattern: "/admin/devices", policy: "active_admin", handler: listDevicesHandler },
+    { method: "GET", pattern: "/admin/devices", policy: "active_admin", permission: "devices.read", handler: listDevicesHandler },
     { method: "POST", pattern: "/admin/devices", policy: "active_admin", handler: registerDeviceHandler },
     { method: "PATCH", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: refreshDeviceHandler },
     { method: "DELETE", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: removeDeviceHandler },
@@ -341,11 +341,21 @@ export function makeHandler(deps: Deps) {
   return createRouter(buildRoutes(deps), deps);
 }
 
-// Public (non-admin) routes: the update check needs App Check only, feedback
-// needs a verified user identity.
+// Public/user routes: the update check and health probe need no identity,
+// feedback needs a verified user identity.
 export function buildFeedbackRoutes(deps: Deps): Route[] {
   void deps;
   return [
+    {
+      method: "GET",
+      pattern: "/health",
+      policy: "public",
+      handler: async () => ({
+        status: "ok",
+        service: "alfurkan-backend",
+        time: new Date().toISOString(),
+      }),
+    },
     { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },

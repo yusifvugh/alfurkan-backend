@@ -18,6 +18,7 @@ export const PERMISSIONS = [
   "admins.read",
   "admins.manage",
   "admins.revoke",
+  "devices.read",
   "notifications.read",
   "notifications.send", // reserved/deferred (no MVP send op)
   "monitoring.read",
@@ -49,6 +50,7 @@ const MVP = new Set<Permission>([
   "admins.read",
   "admins.manage",
   "admins.revoke",
+  "devices.read",
   "notifications.read",
   "monitoring.read",
   "config.read",
@@ -87,6 +89,7 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "release.read",
     "release.write",
     "audit.read",
+    "devices.read",
     "settings.read",
   ]),
   support_agent: new Set<Permission>([

@@ -1,4 +1,4 @@
-import { forbiddenAppCheck, unauthorized } from "../lib/errors.js";
+import { unauthorized } from "../lib/errors.js";
 
 export interface VerifiedToken {
   uid: string;

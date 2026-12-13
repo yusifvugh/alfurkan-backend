@@ -16,5 +16,8 @@ export function isStatusResult(v: unknown): v is StatusResult {
 
 export function sendJson(res: VercelResponseLike, status: number, body: unknown): unknown {
   res.setHeader("content-type", "application/json");
+  // API responses are never shared/cached by browsers or intermediaries.
+  res.setHeader("x-content-type-options", "nosniff");
+  res.setHeader("cache-control", "no-store");
   return res.status(status).json(body);
 }

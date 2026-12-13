@@ -9,5 +9,9 @@
   "rewrites": [
     { "source": "/api/v1", "destination": "/api/index" },
     { "source": "/api/v1/(.*)", "destination": "/api/index" }
+  ],
+  "crons": [
+    { "path": "/api/cron/email", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/admin_action", "schedule": "*/5 * * * *" }
   ]
 }

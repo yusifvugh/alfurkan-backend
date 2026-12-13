@@ -42,6 +42,9 @@ class ResendEmailProvider implements EmailProvider {
   async send(req: EmailRequest): Promise<EmailResult> {
     const res = await fetch("https://api.resend.com/emails", {
       method: "POST",
+      // Bound the wait so a hung provider cannot stall the cron function
+      // until the host kills it (30s). Same pattern as telegramService.
+      signal: AbortSignal.timeout(15_000),
       headers: {
         authorization: `Bearer ${this.apiKey}`,
         "content-type": "application/json",

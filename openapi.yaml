@@ -1,30 +1,43 @@
 openapi: 3.0.3
 info:
   title: AL-FURKAN Backend API
-  version: 0.3.0
+  version: 0.4.0
   description: >
-    Contract for the AL-FURKAN backend (Phase 1-3). The backend is the sole
-    authority for privileged authorization. Clients send a Firebase ID token
-    (Authorization: Bearer) and a Firebase App Check token (X-Firebase-AppCheck)
-    on every request. Base path in production is /api/v1.
+    Contract for the AL-FURKAN backend. The backend is the sole authority
+    for privileged authorization. Clients send a Firebase ID token
+    (Authorization: Bearer) on every protected request. App Check was
+    removed by product decision and is NOT enforced (the header is accepted
+    but ignored). Base path in production is /api/v1; the paths below are
+    relative to it.
 servers:
   - url: https://api.alfurkan.app/api/v1
   - url: http://127.0.0.1:3000/api/v1
     description: Local dev / emulator
 security:
   - bearerAuth: []
-    appCheck: []
 paths:
+  /health:
+    get:
+      summary: Liveness probe (public, no authentication)
+      security: []
+      responses:
+        '200':
+          description: Service status
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, enum: [ok] }
+                  service: { type: string }
+                  time: { type: string, format: date-time }
   /feedback:
     post:
       summary: Submit a user feedback report
       description: >
-        Any authenticated user (token + App Check). Idempotent per (uid,
+        Any authenticated user (Firebase ID token). Idempotent per (uid,
         Idempotency-Key). Rate limited per UID per day. Returns 202 on new,
         200-style replay of the same id.
-      security:
-        - bearerAuth: []
-          appCheck: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -194,6 +207,17 @@ paths:
                   jobId: { type: string }
                   status: { type: string, enum: [accepted] }
   /admin/devices:
+    get:
+      summary: List admin devices, FCM tokens masked to last 4 (devices.read)
+      responses:
+        '200':
+          description: Devices (tokens masked)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AdminDevice' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
     post:
       summary: Register an admin device
       requestBody:
@@ -240,6 +264,160 @@ paths:
           schema: { type: string }
       responses:
         '204': { description: Removed }
+  /feedback/mine:
+    get:
+      summary: List my feedback reports (newest first)
+      responses:
+        '200':
+          description: Page of my reports
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/FeedbackSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /feedback/mine/{feedbackId}:
+    get:
+      summary: Get one of my feedback reports
+      parameters:
+        - name: feedbackId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Report detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedbackSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /releases/{platform}:
+    get:
+      summary: Latest published release (public; null when nothing published)
+      security: []
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      responses:
+        '200':
+          description: Public release object or JSON null
+          content:
+            application/json:
+              schema:
+                nullable: true
+                $ref: '#/components/schemas/ReleasePublic'
+  /admin/releases/{platform}:
+    get:
+      summary: Read the stored release record (release.read)
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      responses:
+        '200':
+          description: Release record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseRecord' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+    put:
+      summary: Publish/update a release (release.write)
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReleaseInput' }
+      responses:
+        '200':
+          description: Stored release record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseRecord' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/feedback:
+    get:
+      summary: List feedback reports (feedback.read)
+      responses:
+        '200':
+          description: Page of reports
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/FeedbackSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/feedback/{feedbackId}:
+    get:
+      summary: Get one feedback report (feedback.read)
+      parameters:
+        - name: feedbackId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Report detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedbackSummary' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Update status/priority, reply, internal note (per-field permissions)
+      parameters:
+        - name: feedbackId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Non-empty patch; each field additionally requires its own permission (feedback.status/reply/priority/internal_note.write).
+              properties:
+                status: { type: string, enum: [received, under_review, investigating, in_progress, waiting_for_info, resolved, cannot_reproduce, declined] }
+                priority: { type: string, enum: [critical, high, medium, low] }
+                response: { type: string, maxLength: 2000 }
+                internalNote: { type: string, maxLength: 2000 }
+      responses:
+        '200':
+          description: Updated report
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedbackSummary' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/admins:
+    get:
+      summary: List admin memberships (admins.read)
+      responses:
+        '200':
+          description: Admin memberships
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Membership' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
 components:
   securitySchemes:
     bearerAuth:
@@ -267,18 +445,39 @@ components:
       required: [type, message, appVersion, locale]
       properties:
         type: { type: string, enum: [bug, suggestion, rating, other] }
-        message: { type: string, minLength: 6, maxLength: 2000 }
+        message: { type: string, minLength: 6, maxLength: 4000 }
         appVersion: { type: string, minLength: 1, maxLength: 40 }
         locale: { type: string, enum: [ar, en] }
         category:
           type: string
-          enum: [reader, library, prayer, audio, design, other, general]
+          enum: [reader, library, prayer, audio, design, other, general, quran_content, performance, offline, sync]
           default: general
         severity: { type: string, enum: [normal, annoying, crash], default: normal }
         rating: { type: integer, minimum: 1, maximum: 5 }
-        steps: { type: string, maxLength: 700 }
+        title: { type: string, maxLength: 120 }
+        expectedBehavior: { type: string, maxLength: 1000 }
+        actualBehavior: { type: string, maxLength: 1000 }
+        frequency: { type: string, enum: [always, frequent, sometimes, once, unknown] }
+        screen: { type: string, maxLength: 120 }
+        surah: { type: integer, minimum: 1, maximum: 114 }
+        ayah: { type: integer, minimum: 1, maximum: 286 }
+        buildNumber: { type: string, maxLength: 20 }
+        steps: { type: string, maxLength: 1500 }
+        attachments:
+          type: array
+          maxItems: 3
+          description: Base64 payloads; each dataBase64 at most 1,000,000 chars, total at most 2,200,000. Bytes are forwarded to the ops channel and never persisted.
+          items:
+            type: object
+            required: [kind, mime, name, dataBase64]
+            properties:
+              kind: { type: string, enum: [image, video] }
+              mime: { type: string, maxLength: 60 }
+              name: { type: string, maxLength: 120 }
+              dataBase64: { type: string, maxLength: 1000000 }
         diagnostics:
           type: object
+          description: At most 20 entries (server rejects more); scalar values only.
           additionalProperties:
             oneOf:
               - { type: string }
@@ -289,6 +488,7 @@ components:
       required: [feedbackId, status]
       properties:
         feedbackId: { type: string }
+        referenceId: { type: string }
         status: { type: string, enum: [accepted, replayed] }
     AdminProfile:
       type: object
@@ -296,6 +496,9 @@ components:
         uid: { type: string }
         roleTemplate: { $ref: '#/components/schemas/Role' }
         status: { $ref: '#/components/schemas/MembershipStatus' }
+        permissions:
+          type: array
+          items: { type: string }
     Membership:
       type: object
       properties:
@@ -314,10 +517,7 @@ components:
         - invite.create
         - invite.revoke
         - invite.resend
-        - admin.role_update
-        - admin.suspend
         - admin.revoke_sessions
-        - admin.transfer_owner
     StepUpChallenge:
       type: object
       properties:
@@ -346,6 +546,55 @@ components:
         ownerUid: { type: string }
         platform: { type: string, enum: [android] }
         active: { type: boolean }
+        fcmToken: { type: string, description: Masked on list responses (last 4 chars), full value only on register responses }
+    FeedbackSummary:
+      type: object
+      description: Feedback report as returned to its owner or an admin. Attachment payloads are never included (metadata only).
+      properties:
+        feedbackId: { type: string }
+        referenceId: { type: string }
+        type: { type: string }
+        category: { type: string }
+        title: { type: string }
+        message: { type: string }
+        status: { type: string }
+        priority: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ReleaseInput:
+      type: object
+      required: [latestVersionCode, latestVersionName, minSupportedVersionCode, apkUrl]
+      properties:
+        latestVersionCode: { type: integer, minimum: 1, maximum: 1000000 }
+        latestVersionName: { type: string, maxLength: 40 }
+        minSupportedVersionCode: { type: integer, minimum: 0, maximum: 1000000 }
+        apkUrl: { type: string, format: uri, maxLength: 500 }
+        storeUrl: { type: string, format: uri, maxLength: 500 }
+        titleAr: { type: string, maxLength: 120 }
+        messageAr: { type: string, maxLength: 600 }
+        force: { type: boolean }
+    ReleaseRecord:
+      allOf:
+        - $ref: '#/components/schemas/ReleaseInput'
+        - type: object
+          properties:
+            platform: { type: string }
+            publishedAt: { type: string, format: date-time }
+            updatedBy: { type: string }
+            updatedAt: { type: string, format: date-time }
+    ReleasePublic:
+      type: object
+      description: App-facing release view; admin identity fields are stripped.
+      properties:
+        latestVersionCode: { type: integer }
+        latestVersionName: { type: string }
+        minSupportedVersionCode: { type: integer }
+        apkUrl: { type: string }
+        storeUrl: { type: string }
+        titleAr: { type: string }
+        messageAr: { type: string }
+        force: { type: boolean }
+        publishedAt: { type: string, format: date-time }
     Error:
       type: object
       required: [code, message, requestId]
