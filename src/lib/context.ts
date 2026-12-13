@@ -11,6 +11,7 @@ export function newRequestId(): string {
 }
 
 export function resolveRequestId(headers: Record<string, string | string[] | undefined>): string {
+  if (!headers) return newRequestId();
   for (const h of HEADERS) {
     const v = headers[h];
     const first = Array.isArray(v) ? v[0] : v;

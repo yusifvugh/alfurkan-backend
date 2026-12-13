@@ -131,7 +131,15 @@ const handler: Handler = async (req, res) => {
   }
   const baseHandler = getAppHandler();
   if (!baseHandler) return await misconfigured(req, res);
-  return baseHandler({ ...req, url }, res);
+  // Explicit request object — never spread Vercel's req: spreading invokes
+  // its enumerable accessors (e.g. body/rawBody getters on the Node
+  // IncomingMessage subclass) and crashes the invocation before routing.
+  // This was the live FUNCTION_INVOCATION_FAILED on every routed path
+  // while /health (which passes the original req) worked.
+  return baseHandler(
+    { method: req.method, url, headers: req.headers, body: req.body },
+    res,
+  );
 };
 
 export default handler;
