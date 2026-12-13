@@ -1,4 +1,4 @@
-import { authenticate, verifyAppCheckOnly, type AppCheckVerifier, type Identity, type TokenVerifier } from "../services/authService.js";
+import { authenticate, verifyAppCheckOnly, type Identity, type TokenVerifier } from "../services/authService.js";
 import { authorize } from "../services/membershipService.js";
 import type { AuthPolicy, Permission } from "../domain/roles.js";
 import type { Membership } from "../domain/membership.js";
@@ -17,7 +17,6 @@ export interface Deps {
   store: Store;
   config: AppConfig;
   tokenVerifier: TokenVerifier;
-  appCheckVerifier: AppCheckVerifier;
   userReader: AdminUserReader;
   crypto: InvitationCrypto;
   emailProvider: EmailProvider;
@@ -58,9 +57,7 @@ function match(pattern: string, path: string): Record<string, string> | null {
 export function createRouter(routes: Route[], deps: Deps) {
   const authDeps = {
     tokenVerifier: deps.tokenVerifier,
-    appCheckVerifier: deps.appCheckVerifier,
     expectedProject: deps.config.EXPECTED_FIREBASE_PROJECT_ID,
-    requireAppCheck: deps.config.REQUIRE_APP_CHECK,
   };
   return async (req: VercelRequestLike, res: VercelResponseLike): Promise<unknown> => {
     const requestId = resolveRequestId(req.headers);
@@ -91,7 +88,7 @@ export function createRouter(routes: Route[], deps: Deps) {
       if (!route) return sendJson(res, 404, { code: "not_found", message: "Route not found", requestId });
       const params = match(route.pattern, path) ?? {};
       const identity = route.policy === "public"
-        ? await verifyAppCheckOnly(req.headers, authDeps)
+        ? await verifyAppCheckOnly(req.headers)
         : await authenticate(req.headers, authDeps);
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
       const result = await route.handler({ req, identity, membership, params, body: req.body, headers: req.headers, requestId, deps });

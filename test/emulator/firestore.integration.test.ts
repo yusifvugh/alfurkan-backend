@@ -3,7 +3,7 @@ import { getAuth } from "firebase-admin/auth";
 import { describe, it, expect, beforeAll } from "vitest";
 import { makeConfig, makeCrypto, identity, RecordingEmailProvider, FakeAdminActions, authHeaders, call } from "../fakes.js";
 import { makeFirestoreStore } from "../../src/services/firestoreStore.js";
-import { makeTokenVerifier, makeAppCheckVerifier, makeUserReader, makeAdminActions, makeFirestore, getFirebaseApp } from "../../src/firebase/admin.js";
+import { makeTokenVerifier, makeUserReader, makeAdminActions, makeFirestore, getFirebaseApp } from "../../src/firebase/admin.js";
 import { makeAppHandler } from "../../src/routes/handlers.js";
 import { authenticate } from "../../src/services/authService.js";
 import { authorize } from "../../src/services/membershipService.js";
@@ -40,7 +40,6 @@ d("Firebase Emulator integration", () => {
       tokenVerifier: makeTokenVerifier(config),
       // App Check valid-token emulator verification is a documented limitation
       // (needs App Check emulator + debug token). Enforcement is unit-tested.
-      appCheckVerifier: makeAppCheckVerifier(config),
       userReader: makeUserReader(config),
       crypto: makeCrypto(),
       emailProvider: new RecordingEmailProvider(),
@@ -66,7 +65,7 @@ d("Firebase Emulator integration", () => {
   }
 
   function authDeps(expected = PROJECT) {
-    return { tokenVerifier: deps.tokenVerifier, appCheckVerifier: { verify: async () => true }, expectedProject: expected };
+    return { tokenVerifier: deps.tokenVerifier, expectedProject: expected };
   }
 
   it("verifies a valid Firebase ID token (real Auth emulator)", async () => {
@@ -233,7 +232,7 @@ d("Firebase Emulator integration", () => {
     const token = await mintIdToken(uid, `${uid}@example.com`);
     // App Check valid-token emulator verification is a documented limitation;
     // enforcement (missing/invalid -> 403) is unit-tested. Stub it here.
-    const httpDeps: Deps = { ...deps, appCheckVerifier: { verify: async () => true } };
+    const httpDeps: Deps = { ...deps };
     const handler = makeAppHandler(httpDeps);
     const body = { type: "bug", message: "بلاغ عبر الـHTTP للتحقق من العقد الكامل", appVersion: "1.0.0+1", locale: "ar" };
 

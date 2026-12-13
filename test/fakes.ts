@@ -1,6 +1,6 @@
 import type { AppConfig } from "../src/config/env.js";
 import type { Deps } from "../src/routes/router.js";
-import type { AppCheckVerifier, Identity, TokenVerifier, VerifiedToken } from "../src/services/authService.js";
+import type { Identity, TokenVerifier, VerifiedToken } from "../src/services/authService.js";
 import type { AdminUserReader } from "../src/services/mfaService.js";
 import type { InvitationCrypto } from "../src/services/invitationService.js";
 import type { EmailProvider, EmailRequest, EmailResult } from "../src/services/emailProvider.js";
@@ -22,7 +22,6 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     EMAIL_PROVIDER: "noop",
     INVITE_ACTION_URL: "https://admin.example/accept",
     ALLOWED_ORIGIN: "",
-    REQUIRE_APP_CHECK: true,
     INVITATION_HMAC_PEPPER: "pepper",
     INVITATION_AES_KEY: AES_KEY,
     ...overrides,
@@ -48,13 +47,6 @@ export class FakeTokenVerifier implements TokenVerifier {
     if (!v) throw new Error("unknown token");
     if (v instanceof Error) throw v;
     return v;
-  }
-}
-
-export class FakeAppCheck implements AppCheckVerifier {
-  constructor(private readonly ok: boolean) {}
-  async verify(): Promise<boolean> {
-    return this.ok;
   }
 }
 
@@ -98,7 +90,6 @@ export function makeDeps(over: Partial<Deps> = {}): TestDeps {
   const deps: TestDeps = {
     config: makeConfig(),
     tokenVerifier: new FakeTokenVerifier(new Map()),
-    appCheckVerifier: new FakeAppCheck(true),
     userReader: new FakeUserReader(new Map()),
     crypto: makeCrypto(),
     emailProvider: new RecordingEmailProvider(),

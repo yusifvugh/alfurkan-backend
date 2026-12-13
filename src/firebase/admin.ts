@@ -1,9 +1,8 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { getAppCheck } from "firebase-admin/app-check";
 import { getFirestore } from "firebase-admin/firestore";
 import type { AppConfig } from "../config/env.js";
-import type { AppCheckVerifier, TokenVerifier, VerifiedToken } from "../services/authService.js";
+import type { TokenVerifier, VerifiedToken } from "../services/authService.js";
 import type { AdminUserReader } from "../services/mfaService.js";
 import type { AdminActions, GenerateEmailLinkOptions } from "../services/adminActions.js";
 
@@ -70,20 +69,6 @@ export function makeTokenVerifier(config: AppConfig): TokenVerifier {
         ...(firebase?.sign_in_second_factor ? { signInSecondFactor: firebase.sign_in_second_factor } : {}),
         projectId: (d as unknown as { aud?: string }).aud ?? config.EXPECTED_FIREBASE_PROJECT_ID,
       };
-    },
-  };
-}
-
-export function makeAppCheckVerifier(config: AppConfig): AppCheckVerifier {
-  const a = getFirebaseApp(config);
-  return {
-    async verify(token: string): Promise<boolean> {
-      try {
-        await getAppCheck(a).verifyToken(token);
-        return true;
-      } catch {
-        return false;
-      }
     },
   };
 }

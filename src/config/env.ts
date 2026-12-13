@@ -22,7 +22,6 @@ const schema = z
     FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
     // App Check is recommended but optional: the owner may run the beta
     // without registering the app in the App Check console.
-    REQUIRE_APP_CHECK: bool(true),
     // Optional Telegram notifications for new feedback (token stays server-side).
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),

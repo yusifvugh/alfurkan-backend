@@ -7,7 +7,6 @@ import { makeFirestoreStore } from "./services/firestoreStore.js";
 import { makeEmailProvider } from "./services/emailProvider.js";
 import {
   makeTokenVerifier,
-  makeAppCheckVerifier,
   makeUserReader,
   makeAdminActions,
   makeFirestore,
@@ -36,7 +35,6 @@ export function buildDeps(config: AppConfig = loadConfig()): Deps {
     store: makeFirestoreStore(db),
     config,
     tokenVerifier: makeTokenVerifier(config),
-    appCheckVerifier: makeAppCheckVerifier(config),
     userReader: makeUserReader(config),
     crypto: invitationCrypto(config),
     emailProvider: makeEmailProvider(config),

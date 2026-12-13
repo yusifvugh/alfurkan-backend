@@ -30,13 +30,13 @@ async function adminDeps(role = "owner") {
 }
 
 describe("release endpoints", () => {
-  it("public GET requires App Check", async () => {
+  it("public GET works without App Check (removed by product decision)", async () => {
     const deps = makeDeps();
     const res = await call(makeAppHandler(deps), {
       method: "GET",
       url: "/releases/android",
     });
-    expect(res.statusCode).toBe(403);
+    expect(res.statusCode).toBe(200);
   });
 
   it("public GET works with App Check only (no user token)", async () => {

@@ -6,7 +6,6 @@ import {
   makeDeps,
   makeConfig,
   FakeTokenVerifier,
-  FakeAppCheck,
   verifiedToken,
   authHeaders,
   call,
@@ -16,28 +15,7 @@ function activeMembership(over: Partial<Membership> = {}): Membership {
   return { uid: "uid-1", status: "active", roleTemplate: "support_agent", createdAt: "t", updatedAt: "t", ...over };
 }
 
-describe("authentication + App Check", () => {
-  it("rejects a missing App Check header (403)", async () => {
-    const deps = makeDeps();
-    const res = await call(makeHandler(deps), {
-      method: "GET",
-      url: "/admin/me",
-      headers: { authorization: "Bearer t" },
-    });
-    expect(res.statusCode).toBe(403);
-    expect((res.body as { code: string }).code).toBe("forbidden_appcheck");
-  });
-
-  it("rejects an invalid App Check token (403)", async () => {
-    const deps = makeDeps({ appCheckVerifier: new FakeAppCheck(false) });
-    const res = await call(makeHandler(deps), {
-      method: "GET",
-      url: "/admin/me",
-      headers: { authorization: "Bearer t", "x-firebase-appcheck": "bad" },
-    });
-    expect(res.statusCode).toBe(403);
-  });
-
+describe("authentication", () => {
   it("rejects a missing bearer token (401)", async () => {
     const deps = makeDeps();
     const res = await call(makeHandler(deps), { method: "GET", url: "/admin/me", headers: { "x-firebase-appcheck": "ok" } });

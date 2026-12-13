@@ -12,10 +12,6 @@ export interface VerifiedToken {
 export interface TokenVerifier {
   verify(idToken: string, checkRevoked: boolean): Promise<VerifiedToken>;
 }
-export interface AppCheckVerifier {
-  verify(appCheckToken: string): Promise<boolean>;
-}
-
 export interface Identity {
   uid: string;
   email: string;
@@ -26,11 +22,7 @@ export interface Identity {
 
 export interface AuthDeps {
   tokenVerifier: TokenVerifier;
-  appCheckVerifier: AppCheckVerifier;
   expectedProject: string;
-  /// When false, the App Check header is not required (beta deployments
-  /// without an App Check registration). ID-token verification still applies.
-  requireAppCheck?: boolean;
 }
 
 function bearer(headers: Record<string, string | string[] | undefined>): string | null {
@@ -40,35 +32,20 @@ function bearer(headers: Record<string, string | string[] | undefined>): string 
   const m = /^Bearer (.+)$/i.exec(first);
   return m ? m[1]! : null;
 }
-function appCheck(headers: Record<string, string | string[] | undefined>): string | null {
-  const v = headers["x-firebase-appcheck"];
-  const first = Array.isArray(v) ? v[0] : v;
-  return first ?? null;
-}
-
-// App Check only, for public non-user endpoints (e.g. the update check).
-// Still proves the caller is the real app, but requires no user session.
+// Public non-user endpoints (e.g. the update check): no session required.
+// App Check أُزيل بقرار المنتج ليصل أي جهاز.
 export async function verifyAppCheckOnly(
-  headers: Record<string, string | string[] | undefined>,
-  deps: Pick<AuthDeps, "appCheckVerifier" | "requireAppCheck">,
+  _headers: Record<string, string | string[] | undefined>,
 ): Promise<Identity> {
-  if (deps.requireAppCheck ?? true) {
-    const ac = appCheck(headers);
-    if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
-  }
   return { uid: "public", email: "", emailVerified: false, authTime: 0 };
 }
 
-// Verifies App Check independently, then the ID token (revocation-aware).
-// Identity is derived exclusively from verified token data.
+// Verifies the ID token (revocation-aware). Identity is derived exclusively
+// from verified token data.
 export async function authenticate(
   headers: Record<string, string | string[] | undefined>,
   deps: AuthDeps,
 ): Promise<Identity> {
-  if (deps.requireAppCheck ?? true) {
-    const ac = appCheck(headers);
-    if (!ac || !(await deps.appCheckVerifier.verify(ac))) throw forbiddenAppCheck();
-  }
   const token = bearer(headers);
   if (!token) throw unauthorized();
   let v: VerifiedToken;

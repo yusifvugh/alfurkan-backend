@@ -32,9 +32,8 @@ describe("GET /admin/me", () => {
     expect(body.permissions).not.toContain("admins.manage");
   });
 
-  it("can run without App Check when REQUIRE_APP_CHECK=false", async () => {
+  it("serves /admin/me without App Check (removed by product decision)", async () => {
     const deps = makeDeps({
-      config: makeConfig({ REQUIRE_APP_CHECK: false }),
       tokenVerifier: new FakeTokenVerifier(
         new Map([["t", verifiedToken({ uid: "admin-1" })]]),
       ),
