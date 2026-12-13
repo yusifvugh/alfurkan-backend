@@ -28,9 +28,14 @@ paths:
               schema:
                 type: object
                 properties:
-                  status: { type: string, enum: [ok] }
+                  status: { type: string, enum: [ok, misconfigured] }
                   service: { type: string }
                   time: { type: string, format: date-time }
+                  missing:
+                    type: array
+                    description: Names of invalid/missing env vars (never values); present only when misconfigured by schema.
+                    items: { type: string }
+                  stage: { type: string, description: Present (=firebase_init) when schema is valid but Firebase initialization failed. }
   /feedback:
     post:
       summary: Submit a user feedback report

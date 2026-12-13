@@ -103,6 +103,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   return cached;
 }
 
+/// Names of invalid/missing environment variables (never values), for
+/// safe health reporting: operators can see exactly what to fix in the
+/// hosting dashboard without leaking secrets.
+export function configIssuePaths(env: NodeJS.ProcessEnv = process.env): string[] {
+  const parsed = schema.safeParse(env);
+  if (parsed.success) return [];
+  return [...new Set(parsed.error.issues.map((i) => i.path.join(".") || "(root)"))];
+}
+
 export function resetConfigForTests(): void {
   cached = null;
 }

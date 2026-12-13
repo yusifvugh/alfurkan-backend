@@ -1,4 +1,4 @@
-import { loadConfig } from "./config/env.js";
+import { loadConfig, configIssuePaths } from "./config/env.js";
 import type { AppConfig } from "./config/env.js";
 import type { Deps } from "./routes/router.js";
 import { makeAppHandler } from "./routes/handlers.js";
@@ -107,14 +107,19 @@ function getCronHandler(kind: "email" | "admin_action"): Handler | null {
 // valid, 503 (still JSON) when it is not.
 function healthHandler(req: Parameters<Handler>[0], res: Parameters<Handler>[1]) {
   const requestId = resolveRequestId(req.headers);
+  // Report which variable names are invalid/missing (never values) so the
+  // operator can fix the hosting dashboard from this response alone.
+  const missing = configIssuePaths();
   // Actually attempt full initialization so misconfiguration (e.g. malformed
   // service-account JSON) is reported, not just schema validity.
-  const configured = getAppHandler() !== null;
+  const configured = missing.length === 0 && getAppHandler() !== null;
   return sendJson(res, configured ? 200 : 503, {
     status: configured ? "ok" : "misconfigured",
     service: "alfurkan-backend",
     time: new Date().toISOString(),
     requestId,
+    ...(missing.length > 0 ? { missing } : {}),
+    ...(!configured && missing.length === 0 ? { stage: "firebase_init" } : {}),
   });
 }
 
