@@ -40,6 +40,10 @@ const schema = z
     INVITE_LINK_DOMAIN: z.string().optional(),
     // Comma-separated allow-list for the admin dashboard origin. Empty = no CORS.
     ALLOWED_ORIGIN: z.string().default(""),
+    // Shared secret for the static admin dashboard (/admin.html). Optional:
+    // when unset the dashboard endpoints fail closed (401). Generate with
+    // `openssl rand -hex 32` (>= 32 chars enforced when set).
+    ADMIN_DASHBOARD_TOKEN: z.string().default(""),
     INVITATION_HMAC_PEPPER: z.string().default(""),
     INVITATION_AES_KEY: z.string().default(""),
   })
@@ -49,6 +53,13 @@ const schema = z
         code: z.ZodIssueCode.custom,
         message: "FIREBASE_PROJECT_ID must equal EXPECTED_FIREBASE_PROJECT_ID",
         path: ["EXPECTED_FIREBASE_PROJECT_ID"],
+      });
+    }
+    if (v.ADMIN_DASHBOARD_TOKEN && v.ADMIN_DASHBOARD_TOKEN.length < 32) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "ADMIN_DASHBOARD_TOKEN must be at least 32 characters when set",
+        path: ["ADMIN_DASHBOARD_TOKEN"],
       });
     }
     if (v.NODE_ENV === "production" && v.CRON_SECRET.length < 16) {

@@ -281,6 +281,35 @@ async function adminFeedbackPatchHandler(ctx: Ctx) {
   );
 }
 
+async function dashboardStatsHandler(ctx: Ctx) {
+  // Counts from the newest ≤100 reports per status (MVP scale); `capped`
+  // flags when a bucket hit the cap so the UI can say numbers are partial.
+  const perStatus = await Promise.all(
+    FEEDBACK_STATUSES.map(async (status) => ({
+      status,
+      rows: await listAdminFeedback(ctx.deps.store, { status, limit: 100 }),
+    })),
+  );
+  const byStatus: Record<string, number> = {};
+  const byCategory: Record<string, number> = {};
+  const seen = new Set<string>();
+  let unanswered = 0;
+  let capped = false;
+  for (const { status, rows } of perStatus) {
+    byStatus[status] = rows.length;
+    if (rows.length >= 100) capped = true;
+    for (const r of rows) {
+      if (seen.has(r.feedbackId)) continue;
+      seen.add(r.feedbackId);
+      byCategory[r.category] = (byCategory[r.category] ?? 0) + 1;
+      if ((r.responses ?? []).length === 0 && r.status !== "resolved") {
+        unanswered++;
+      }
+    }
+  }
+  return { total: seen.size, byStatus, byCategory, unanswered, capped };
+}
+
 async function submitFeedbackHandler(ctx: Ctx) {
   const h = ctx.headers["idempotency-key"];
   const key = Array.isArray(h) ? h[0] : h;
@@ -333,6 +362,11 @@ export function buildRoutes(deps: Deps): Route[] {
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status", handler: adminFeedbackPatchHandler },
+    // Static dashboard (public/admin.html) via ADMIN_DASHBOARD_TOKEN.
+    { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read", handler: dashboardStatsHandler },
+    { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackListHandler },
+    { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackDetailHandler },
+    { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status", handler: adminFeedbackPatchHandler },
     { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },
   ];
 }

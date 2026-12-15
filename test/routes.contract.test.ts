@@ -10,6 +10,7 @@ const VALID_POLICIES: AuthPolicy[] = [
   "active_admin_or_mfa_pending",
   "authenticated",
   "public",
+  "dashboard_token",
 ];
 
 // Expected route manifest (method + pattern + policy + optional permission).
@@ -39,6 +40,11 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status" },
   { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read" },
   { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write" },
+  // Static dashboard (public/admin.html) via ADMIN_DASHBOARD_TOKEN.
+  { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read" },
+  { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read" },
+  { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read" },
+  { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status" },
 ];
 
 describe("router contract consistency", () => {
@@ -83,6 +89,7 @@ describe("router contract consistency", () => {
     for (const r of routes) {
       const ok =
         r.pattern.startsWith("/admin/") ||
+        (r.policy === "dashboard_token" && r.pattern.startsWith("/admin-panel/")) ||
         (r.pattern === "/feedback" || r.pattern.startsWith("/feedback/")) ||
         r.pattern.startsWith("/releases/") ||
         r.pattern === "/health";

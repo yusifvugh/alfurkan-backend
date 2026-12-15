@@ -16,6 +16,11 @@ export async function authorize(
   policy: AuthPolicy,
   permission?: Permission,
 ): Promise<Membership> {
+  if (policy === "dashboard_token") {
+    // The shared dashboard token acts as the owner operator (single-admin
+    // product); the token check itself happened in the router auth step.
+    return { uid: identity.uid, status: "active", roleTemplate: "owner", createdAt: "", updatedAt: "" };
+  }
   if (policy === "public") {
     // App Check already passed; no user identity or membership is involved.
     return { uid: identity.uid, status: "active", roleTemplate: "support_agent", createdAt: "", updatedAt: "" };

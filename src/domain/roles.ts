@@ -146,7 +146,10 @@ export type AuthPolicy =
   | "mfa_pending"
   | "active_admin_or_mfa_pending"
   | "authenticated"
-  | "public";
+  | "public"
+  // Static admin dashboard (public/admin.html) authenticated by the shared
+  // ADMIN_DASHBOARD_TOKEN header instead of a Firebase session.
+  | "dashboard_token";
 
 // Roles that always require TOTP.
 export function roleRequiresTotp(role: Role): boolean {

@@ -1,4 +1,4 @@
-import { authenticate, verifyAppCheckOnly, type Identity, type TokenVerifier } from "../services/authService.js";
+import { authenticate, verifyAppCheckOnly, verifyDashboardToken, type Identity, type TokenVerifier } from "../services/authService.js";
 import { authorize } from "../services/membershipService.js";
 import type { AuthPolicy, Permission } from "../domain/roles.js";
 import type { Membership } from "../domain/membership.js";
@@ -77,7 +77,7 @@ export function createRouter(routes: Route[], deps: Deps) {
         res.setHeader("vary", "Origin");
         res.setHeader(
           "access-control-allow-headers",
-          "authorization, content-type, x-firebase-appcheck, idempotency-key, x-step-up-challenge",
+          "authorization, content-type, x-firebase-appcheck, idempotency-key, x-step-up-challenge, x-admin-token",
         );
         res.setHeader("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
       }
@@ -91,7 +91,9 @@ export function createRouter(routes: Route[], deps: Deps) {
       const params = match(route.pattern, path) ?? {};
       const identity = route.policy === "public"
         ? await verifyAppCheckOnly(req.headers)
-        : await authenticate(req.headers, authDeps);
+        : route.policy === "dashboard_token"
+          ? await verifyDashboardToken(req.headers, deps.config.ADMIN_DASHBOARD_TOKEN)
+          : await authenticate(req.headers, authDeps);
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
       const result = await route.handler({ req, identity, membership, params, body: req.body, headers: req.headers, requestId, deps });
       if (result === undefined) return res.status(204).end();

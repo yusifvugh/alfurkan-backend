@@ -1,0 +1,721 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>لوحة تحكم الفرقان — إدارة البلاغات</title>
+    <style>
+      :root {
+        --bg: #f5ebd7;
+        --card: #fdf6e7;
+        --card2: #faf3e3;
+        --ink: #1c221f;
+        --muted: #6b756e;
+        --primary: #135341;
+        --primary-soft: rgba(19, 83, 65, 0.1);
+        --border: rgba(19, 83, 65, 0.18);
+        --accent: #b7791f;
+        --danger: #a33b32;
+        --radius: 16px;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
+        font-size: 14.5px;
+      }
+      button, input, select, textarea {
+        font-family: inherit;
+        font-size: 14px;
+      }
+      h1 { font-size: 22px; margin: 0; color: var(--primary); }
+      h2 { font-size: 16px; margin: 0 0 10px; color: var(--primary); }
+      h3 { font-size: 14px; margin: 16px 0 8px; color: var(--primary); }
+      .muted { color: var(--muted); font-size: 12.5px; }
+      .hidden { display: none !important; }
+
+      /* ── Gate ─────────────────────────────────────────────── */
+      #gate {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 16px;
+      }
+      .gate-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 22px;
+        padding: 30px 28px;
+        max-width: 440px;
+        width: 100%;
+        box-shadow: 0 10px 34px rgba(60, 45, 15, 0.10);
+      }
+      .gate-ornament {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        margin-bottom: 18px;
+      }
+      .gate-ornament .bar { width: 56px; height: 8px; border-radius: 99px; background: var(--primary); opacity: .75; }
+      .gate-ornament .diamond {
+        width: 22px; height: 22px; background: var(--primary);
+        transform: rotate(45deg); border-radius: 5px;
+      }
+      label.field { display: block; margin: 14px 0 6px; font-weight: 600; font-size: 13px; }
+      input[type="password"], input[type="text"], input[type="search"], select, textarea {
+        width: 100%;
+        background: #fffdf7;
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 10px 12px;
+        color: var(--ink);
+      }
+      textarea { min-height: 84px; resize: vertical; line-height: 1.7; }
+      input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+      .btn {
+        background: var(--primary);
+        color: #fff;
+        border: 0;
+        border-radius: 99px;
+        padding: 11px 22px;
+        cursor: pointer;
+        font-weight: 700;
+      }
+      .btn:hover { filter: brightness(1.08); }
+      .btn.secondary { background: var(--primary-soft); color: var(--primary); }
+      .btn.gold { background: var(--accent); color: #fff; }
+      .btn.block { width: 100%; margin-top: 18px; padding: 13px; font-size: 15px; }
+      .error {
+        background: rgba(163, 59, 50, 0.09);
+        color: var(--danger);
+        border: 1px solid rgba(163, 59, 50, 0.3);
+        border-radius: 12px;
+        padding: 10px 12px;
+        margin-top: 14px;
+        line-height: 1.7;
+      }
+
+      /* ── App shell ────────────────────────────────────────── */
+      header.topbar {
+        position: sticky; top: 0; z-index: 5;
+        background: rgba(245, 235, 215, 0.92);
+        backdrop-filter: blur(6px);
+        border-bottom: 1px solid var(--border);
+        padding: 12px 18px;
+        display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+      }
+      header.topbar .spacer { flex: 1; }
+      main { max-width: 1240px; margin: 0 auto; padding: 18px; }
+      .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+      .stat {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 16px; text-align: center;
+        cursor: pointer;
+      }
+      .stat:hover { border-color: var(--primary); }
+      .stat .num { font-size: 26px; font-weight: 800; color: var(--primary); }
+      .stat .lab { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+      .toolbar {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 14px;
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;
+        margin-bottom: 16px; align-items: end;
+      }
+      .layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; align-items: start; }
+      @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+      .panel {
+        background: var(--card); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 16px;
+      }
+      .row-card {
+        border: 1px solid var(--border);
+        background: #fffdf7;
+        border-radius: 14px;
+        padding: 12px 14px;
+        margin-bottom: 10px;
+        cursor: pointer;
+      }
+      .row-card:hover { border-color: var(--primary); }
+      .row-card.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
+      .row-card.unanswered { border-inline-start: 4px solid var(--accent); }
+      .row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+      .ref { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--primary); font-weight: 700; }
+      .excerpt { margin: 8px 0 4px; line-height: 1.7; }
+      .meta { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
+      .chip {
+        display: inline-block; padding: 2px 10px; border-radius: 99px;
+        font-size: 11.5px; font-weight: 700; border: 1px solid var(--border);
+        background: var(--card2); color: var(--primary);
+      }
+      .chip.st-received { background: #f3e5c3; }
+      .chip.st-under_review { background: #dcebe4; }
+      .chip.st-investigating { background: #fbe3c8; }
+      .chip.st-in_progress { background: #d9e6f5; }
+      .chip.st-waiting_for_info { background: #eadcf5; }
+      .chip.st-resolved { background: #d7ecd9; color: #2e6b34; }
+      .chip.st-cannot_reproduce { background: #e8e8e8; color: #555; }
+      .chip.st-declined { background: #f6d9d6; color: var(--danger); }
+      .chip.pr-critical { background: #a33b32; color: #fff; border-color: #a33b32; }
+      .chip.pr-high { background: #f6d9d6; color: var(--danger); }
+      .chip.badge-count { background: var(--primary); color: #fff; border-color: var(--primary); }
+      .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 13.5px; }
+      .kv dt { color: var(--muted); font-weight: 600; }
+      .kv dd { margin: 0; line-height: 1.7; word-break: break-word; }
+      .thread-msg {
+        border-radius: 14px; padding: 10px 14px; margin: 8px 0; line-height: 1.8;
+        max-width: 92%;
+      }
+      .thread-msg.mine { background: #e7f0ea; border: 1px solid var(--border); }
+      .thread-msg.theirs { background: var(--primary); color: #fff; margin-inline-start: auto; }
+      .thread-msg .t { font-size: 11px; opacity: .75; display: block; margin-top: 4px; }
+      .note-box {
+        background: #fbeecb; border: 1px dashed rgba(183, 121, 31, .5);
+        border-radius: 12px; padding: 10px 12px; margin: 8px 0; line-height: 1.7;
+      }
+      .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: end; }
+      .actions .grow { flex: 1; min-width: 160px; }
+      .toast {
+        position: fixed; bottom: 20px; inset-inline-start: 50%; transform: translateX(50%);
+        background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 99px;
+        box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 50; font-weight: 700;
+      }
+      .toast.err { background: var(--danger); }
+      .empty { text-align: center; color: var(--muted); padding: 36px 10px; line-height: 1.9; }
+      kbd { background: var(--card2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-family: ui-monospace, monospace; font-size: 12px; }
+    </style>
+  </head>
+  <body>
+    <!-- ── Token gate ─────────────────────────────────────── -->
+    <section id="gate">
+      <form class="gate-card" id="gateForm">
+        <div class="gate-ornament"><span class="bar"></span><span class="diamond"></span><span class="bar"></span></div>
+        <h1>لوحة تحكم الفرقان</h1>
+        <p class="muted" style="line-height:1.8">إدارة بلاغات واقتراحات مستخدمي التطبيق والرد عليهم مباشرة داخل الشات.</p>
+        <label class="field" for="tokenInput">توكن الداش بورد (ADMIN_DASHBOARD_TOKEN)</label>
+        <input type="password" id="tokenInput" autocomplete="current-password" required placeholder="الصق التوكن هنا" />
+        <label class="field" for="apiBaseInput">رابط واجهة الـ API</label>
+        <input type="text" id="apiBaseInput" dir="ltr" style="text-align:left" />
+        <p class="muted" style="line-height:1.8">اتركه افتراضيًا عند فتح اللوحة من نفس النطاق. عند التشغيل المحلي غيّره إلى <br /><kbd dir="ltr">http://localhost:PORT/api/v1</kbd></p>
+        <button class="btn block" type="submit">دخول اللوحة</button>
+        <div class="error hidden" id="gateError"></div>
+      </form>
+    </section>
+
+    <!-- ── Dashboard ──────────────────────────────────────── -->
+    <section id="app" class="hidden">
+      <header class="topbar">
+        <h1>لوحة تحكم الفرقان</h1>
+        <span class="muted" id="connState"></span>
+        <span class="spacer"></span>
+        <button class="btn secondary" id="refreshBtn" type="button">تحديث</button>
+        <button class="btn gold" id="logoutBtn" type="button">خروج</button>
+      </header>
+      <main>
+        <div class="stats" id="statsRow"></div>
+
+        <div class="toolbar">
+          <div>
+            <label class="field" for="statusFilter">الحالة</label>
+            <select id="statusFilter"></select>
+          </div>
+          <div>
+            <label class="field" for="categoryFilter">التصنيف</label>
+            <select id="categoryFilter"></select>
+          </div>
+          <div>
+            <label class="field" for="priorityFilter">الأولوية</label>
+            <select id="priorityFilter">
+              <option value="">الكل</option>
+              <option value="critical">حرجة</option>
+              <option value="high">عالية</option>
+              <option value="medium">متوسطة</option>
+              <option value="low">منخفضة</option>
+            </select>
+          </div>
+          <div>
+            <label class="field" for="searchInput">بحث نصي (في المحمّل)</label>
+            <input type="search" id="searchInput" placeholder="نص الرسالة أو المرجع…" />
+          </div>
+          <div>
+            <label class="field" for="unansweredOnly">العرض</label>
+            <select id="unansweredOnly">
+              <option value="">كل البلاغات</option>
+              <option value="1">بدون رد فقط</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="layout">
+          <section class="panel" aria-label="قائمة البلاغات">
+            <h2 id="listTitle">البلاغات</h2>
+            <div id="list"></div>
+            <div style="text-align:center; margin-top:12px">
+              <button class="btn secondary hidden" id="moreBtn" type="button">تحميل مزيد</button>
+            </div>
+          </section>
+
+          <section class="panel" id="detailPanel" aria-label="تفاصيل البلاغ">
+            <div class="empty" id="detailEmpty">
+              اختر بلاغًا من القائمة لعرض تفاصيله والرد على صاحبه.
+            </div>
+            <div id="detailBody" class="hidden">
+              <h2 id="dRef"></h2>
+              <div id="dChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+              <h3>بيانات البلاغ</h3>
+              <dl class="kv" id="dKv"></dl>
+              <div id="dDiagWrap">
+                <h3>التشخيصات المرفقة</h3>
+                <dl class="kv" id="dDiag"></dl>
+              </div>
+              <div id="dAttachWrap">
+                <h3>المرفقات</h3>
+                <p class="muted" id="dAttach"></p>
+              </div>
+
+              <h3>المحادثة</h3>
+              <div id="dThread"></div>
+
+              <h3>الرد على المستخدم</h3>
+              <textarea id="replyText" placeholder="اكتب ردك… سيصل المستخدم في شاشة الشات داخل التطبيق."></textarea>
+              <div class="actions">
+                <button class="btn" id="sendReplyBtn" type="button">إرسال الرد</button>
+                <label class="muted" style="display:flex;gap:6px;align-items:center">
+                  <input type="checkbox" id="replyAdvance" style="width:auto" />
+                  تعليم «قيد التنفيذ» مع الرد
+                </label>
+              </div>
+
+              <h3>الحالة والأولوية</h3>
+              <div class="actions">
+                <div class="grow">
+                  <label class="field" for="dStatus">الحالة</label>
+                  <select id="dStatus"></select>
+                </div>
+                <div class="grow">
+                  <label class="field" for="dPriority">الأولوية</label>
+                  <select id="dPriority">
+                    <option value="critical">حرجة</option>
+                    <option value="high">عالية</option>
+                    <option value="medium">متوسطة</option>
+                    <option value="low">منخفضة</option>
+                  </select>
+                </div>
+                <button class="btn secondary" id="saveMetaBtn" type="button">حفظ</button>
+              </div>
+
+              <h3>ملاحظات داخلية (لا تصل للمستخدم)</h3>
+              <div id="dNotes"></div>
+              <textarea id="noteText" placeholder="ملاحظة داخلية لفريق التطوير…"></textarea>
+              <div class="actions">
+                <button class="btn gold" id="sendNoteBtn" type="button">إضافة ملاحظة</button>
+              </div>
+
+              <h3>سجل الحالات</h3>
+              <div id="dHistory" class="muted" style="line-height:1.9"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </section>
+
+    <div class="toast hidden" id="toast"></div>
+
+    <script>
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      const STATUS_LABELS = {
+        received: "وصل حديثًا", under_review: "قيد المراجعة", investigating: "قيد التحقق",
+        in_progress: "قيد التنفيذ", waiting_for_info: "بانتظار معلومة", resolved: "تم الحل",
+        cannot_reproduce: "تعذر التكرار", declined: "مرفوض",
+      };
+      const CATEGORY_LABELS = {
+        reader: "القارئ", library: "المكتبة", prayer: "الصلاة", audio: "الصوت",
+        design: "التصميم", other: "أخرى", general: "عام", quran_content: "محتوى قرآني",
+        performance: "الأداء", offline: "الأوفلاين", sync: "المزامنة",
+      };
+      const PRIORITY_LABELS = { critical: "حرجة", high: "عالية", medium: "متوسطة", low: "منخفضة" };
+      const TYPE_LABELS = { bug: "خطأ", suggestion: "اقتراح", rating: "تقييم", other: "أخرى" };
+      const SEVERITY_LABELS = { normal: "عادي", annoying: "مزعج", crash: "انهيار" };
+
+      const state = {
+        token: sessionStorage.getItem("alfurkan_admin_token") || "",
+        apiBase: localStorage.getItem("alfurkan_admin_api") || (location.origin + "/api/v1"),
+        items: [],
+        nextCursor: null,
+        selectedId: null,
+      };
+
+      function toast(msg, isErr) {
+        const t = $("toast");
+        t.textContent = msg;
+        t.classList.toggle("err", !!isErr);
+        t.classList.remove("hidden");
+        clearTimeout(toast._h);
+        toast._h = setTimeout(() => t.classList.add("hidden"), 3200);
+      }
+      function el(tag, cls, text) {
+        const n = document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = String(text);
+        return n;
+      }
+      function fmtDate(iso) {
+        if (!iso) return "—";
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return String(iso);
+        return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(d);
+      }
+      async function api(path, opts = {}) {
+        const res = await fetch(state.apiBase.replace(/\/$/, "") + path, {
+          ...opts,
+          headers: {
+            "content-type": "application/json",
+            "x-admin-token": state.token,
+            ...(opts.headers || {}),
+          },
+        });
+        const text = await res.text();
+        let body = null;
+        try { body = text ? JSON.parse(text) : null; } catch { body = text; }
+        if (res.status === 401) {
+          sessionStorage.removeItem("alfurkan_admin_token");
+          state.token = "";
+          showGate("التوكن غير صحيح أو منتهٍ — سجّل الدخول من جديد.");
+          throw new Error("unauthorized");
+        }
+        if (!res.ok) {
+          const msg = (body && body.message) || ("خطأ " + res.status);
+          throw new Error(msg);
+        }
+        return body;
+      }
+
+      // ── Gate ──────────────────────────────────────────────
+      function showGate(msg) {
+        $("app").classList.add("hidden");
+        $("gate").classList.remove("hidden");
+        $("apiBaseInput").value = state.apiBase;
+        if (msg) {
+          const e = $("gateError");
+          e.textContent = msg;
+          e.classList.remove("hidden");
+        }
+      }
+      function showApp() {
+        $("gate").classList.add("hidden");
+        $("app").classList.remove("hidden");
+      }
+      $("gateForm").addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        state.token = $("tokenInput").value.trim();
+        state.apiBase = $("apiBaseInput").value.trim() || (location.origin + "/api/v1");
+        localStorage.setItem("alfurkan_admin_api", state.apiBase);
+        try {
+          await api("/admin-panel/stats");
+        } catch (e) {
+          if (e.message !== "unauthorized") {
+            const ge = $("gateError");
+            ge.textContent = "تعذّر الاتصال بالخادم: " + e.message;
+            ge.classList.remove("hidden");
+          }
+          return;
+        }
+        sessionStorage.setItem("alfurkan_admin_token", state.token);
+        $("gateError").classList.add("hidden");
+        showApp();
+        await refreshAll();
+      });
+      $("logoutBtn").addEventListener("click", () => {
+        sessionStorage.removeItem("alfurkan_admin_token");
+        state.token = "";
+        showGate("تم تسجيل الخروج.");
+      });
+
+      // ── Filters ───────────────────────────────────────────
+      function fillSelect(sel, entries, allLabel) {
+        sel.innerHTML = "";
+        const all = document.createElement("option");
+        all.value = "";
+        all.textContent = allLabel;
+        sel.appendChild(all);
+        for (const [value, label] of entries) {
+          const o = document.createElement("option");
+          o.value = value;
+          o.textContent = label;
+          sel.appendChild(o);
+        }
+      }
+      fillSelect($("statusFilter"), Object.entries(STATUS_LABELS), "كل الحالات");
+      fillSelect($("categoryFilter"), Object.entries(CATEGORY_LABELS), "كل التصنيفات");
+      fillSelect($("dStatus"), Object.entries(STATUS_LABELS), "اختر حالة…");
+      for (const id of ["statusFilter", "categoryFilter", "priorityFilter", "unansweredOnly"]) {
+        $(id).addEventListener("change", () => loadList(true));
+      }
+      $("searchInput").addEventListener("input", () => renderList());
+
+      // ── Stats ─────────────────────────────────────────────
+      async function loadStats() {
+        const s = await api("/admin-panel/stats");
+        const row = $("statsRow");
+        row.innerHTML = "";
+        const cards = [
+          ["الكل", s.total, ""],
+          ["بدون رد", s.unanswered, "unanswered"],
+          ["وصل حديثًا", s.byStatus?.received ?? 0, "received"],
+          ["قيد التنفيذ", s.byStatus?.in_progress ?? 0, "in_progress"],
+          ["تم الحل", s.byStatus?.resolved ?? 0, "resolved"],
+        ];
+        for (const [label, num, filter] of cards) {
+          const c = el("div", "stat");
+          c.appendChild(el("div", "num", num));
+          c.appendChild(el("div", "lab", label + (s.capped ? " (من آخر ١٠٠ لكل حالة)" : "")));
+          c.addEventListener("click", () => {
+            const f = $("statusFilter");
+            if (filter === "unanswered") {
+              $("unansweredOnly").value = "1";
+              f.value = "";
+            } else {
+              $("unansweredOnly").value = "";
+              f.value = filter;
+            }
+            loadList(true);
+          });
+          row.appendChild(c);
+        }
+        $("connState").textContent = "متصل بـ " + state.apiBase;
+      }
+
+      // ── List ──────────────────────────────────────────────
+      function listQuery(cursor) {
+        const p = new URLSearchParams();
+        p.set("limit", "50");
+        const st = $("statusFilter").value;
+        const cat = $("categoryFilter").value;
+        if (st) p.set("status", st);
+        if (cat) p.set("category", cat);
+        if (cursor) p.set("cursor", cursor);
+        return "/admin-panel/feedback?" + p.toString();
+      }
+      async function loadList(reset) {
+        try {
+          const rows = await api(listQuery(reset ? null : state.nextCursor));
+          const arr = Array.isArray(rows) ? rows : [];
+          if (reset) state.items = arr; else state.items = state.items.concat(arr);
+          state.nextCursor = arr.length ? arr[arr.length - 1].createdAt : null;
+          $("moreBtn").classList.toggle("hidden", arr.length < 50);
+          renderList();
+        } catch (e) {
+          if (e.message !== "unauthorized") toast("تعذّر تحميل القائمة: " + e.message, true);
+        }
+      }
+      $("moreBtn").addEventListener("click", () => loadList(false));
+
+      function filteredItems() {
+        const q = $("searchInput").value.trim();
+        const pr = $("priorityFilter").value;
+        const unans = $("unansweredOnly").value === "1";
+        return state.items.filter((r) => {
+          if (pr && r.priority !== pr) return false;
+          if (unans && (r.responses?.length || 0) > 0) return false;
+          if (q) {
+            const hay = [r.message, r.title, r.referenceId, r.category, r.appVersion]
+              .filter(Boolean).join(" ");
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+      }
+      function renderList() {
+        const box = $("list");
+        box.innerHTML = "";
+        const items = filteredItems();
+        $("listTitle").textContent = "البلاغات (" + items.length + ")";
+        if (!items.length) {
+          box.appendChild(el("div", "empty", "لا توجد بلاغات مطابقة حاليًا."));
+          return;
+        }
+        for (const r of items) {
+          const card = el("article", "row-card" + (r.feedbackId === state.selectedId ? " selected" : "") +
+            ((r.responses?.length || 0) === 0 && r.status !== "resolved" ? " unanswered" : ""));
+          const top = el("div", "row-top");
+          top.appendChild(el("span", "ref", r.referenceId || r.feedbackId));
+          top.appendChild(el("span", "chip st-" + r.status, STATUS_LABELS[r.status] || r.status));
+          top.appendChild(el("span", "chip pr-" + r.priority, PRIORITY_LABELS[r.priority] || r.priority));
+          top.appendChild(el("span", "chip", CATEGORY_LABELS[r.category] || r.category));
+          if ((r.responses?.length || 0) > 0) {
+            top.appendChild(el("span", "chip badge-count", "ردود: " + r.responses.length));
+          }
+          card.appendChild(top);
+          card.appendChild(el("p", "excerpt", r.title ? r.title + " — " + r.message : r.message));
+          const meta = el("div", "meta");
+          meta.appendChild(el("span", null, fmtDate(r.createdAt)));
+          meta.appendChild(el("span", null, "الإصدار " + (r.appVersion || "—")));
+          meta.appendChild(el("span", null, TYPE_LABELS[r.type] || r.type));
+          if (r.severity) meta.appendChild(el("span", null, "الخطورة: " + (SEVERITY_LABELS[r.severity] || r.severity)));
+          card.appendChild(meta);
+          card.addEventListener("click", () => openDetail(r.feedbackId));
+          box.appendChild(card);
+        }
+      }
+
+      // ── Detail ────────────────────────────────────────────
+      function kvRow(dl, k, v) {
+        if (v == null || v === "") return;
+        dl.appendChild(el("dt", null, k));
+        dl.appendChild(el("dd", null, v));
+      }
+      async function openDetail(id) {
+        state.selectedId = id;
+        renderList();
+        let r;
+        try {
+          r = await api("/admin-panel/feedback/" + encodeURIComponent(id));
+        } catch (e) {
+          if (e.message !== "unauthorized") toast("تعذّر فتح التفاصيل: " + e.message, true);
+          return;
+        }
+        $("detailEmpty").classList.add("hidden");
+        $("detailBody").classList.remove("hidden");
+        $("dRef").textContent = "بلاغ " + (r.referenceId || r.feedbackId);
+        const chips = $("dChips");
+        chips.innerHTML = "";
+        chips.appendChild(el("span", "chip st-" + r.status, STATUS_LABELS[r.status] || r.status));
+        chips.appendChild(el("span", "chip pr-" + r.priority, PRIORITY_LABELS[r.priority] || r.priority));
+        chips.appendChild(el("span", "chip", CATEGORY_LABELS[r.category] || r.category));
+
+        const kv = $("dKv");
+        kv.innerHTML = "";
+        kvRow(kv, "الرسالة", r.message);
+        kvRow(kv, "النوع", TYPE_LABELS[r.type] || r.type);
+        kvRow(kv, "الخطورة", SEVERITY_LABELS[r.severity] || r.severity);
+        kvRow(kv, "الشاشة", r.screen);
+        kvRow(kv, "السورة / الآية", r.surah ? (r.surah + (r.ayah ? ":" + r.ayah : "")) : (r.ayah || null));
+        kvRow(kv, "التوقع", r.expectedBehavior);
+        kvRow(kv, "الفعلي", r.actualBehavior);
+        kvRow(kv, "خطوات الوصول", r.steps);
+        kvRow(kv, "التكرار", r.frequency);
+        kvRow(kv, "الإصدار", r.appVersion + (r.buildNumber ? " (بناء " + r.buildNumber + ")" : ""));
+        kvRow(kv, "اللغة", r.locale);
+        kvRow(kv, "المنصة", r.platform);
+        kvRow(kv, "معرّف المستخدم", r.uid);
+        kvRow(kv, "المرجع", r.referenceId);
+        kvRow(kv, "أُنشئ", fmtDate(r.createdAt));
+        kvRow(kv, "آخر تحديث", fmtDate(r.updatedAt));
+        kvRow(kv, "حُلّ في", fmtDate(r.resolvedAt));
+
+        const diagEntries = r.diagnostics ? Object.entries(r.diagnostics) : [];
+        $("dDiagWrap").classList.toggle("hidden", diagEntries.length === 0);
+        const dg = $("dDiag");
+        dg.innerHTML = "";
+        for (const [k, v] of diagEntries) kvRow(dg, k, String(v));
+
+        const atts = r.attachmentMeta || [];
+        $("dAttachWrap").classList.toggle("hidden", atts.length === 0);
+        $("dAttach").textContent = atts.length
+          ? atts.map((a) => a.kind + " · " + a.mime + " · " + Math.round((a.bytes || 0) / 1024) + "KB").join(" | ") +
+            " — تُعرض بيانات المرفقات وصفية فقط، ولا يُخزَّن محتواها في اللوحة."
+          : "";
+
+        const thread = $("dThread");
+        thread.innerHTML = "";
+        const user = el("div", "thread-msg mine");
+        user.appendChild(document.createTextNode(r.message));
+        const ut = el("span", "t", "المستخدم · " + fmtDate(r.createdAt));
+        user.appendChild(ut);
+        thread.appendChild(user);
+        for (const resp of r.responses || []) {
+          const m = el("div", "thread-msg theirs");
+          m.appendChild(document.createTextNode(resp.message));
+          m.appendChild(el("span", "t", "المطوّر · " + fmtDate(resp.createdAt)));
+          thread.appendChild(m);
+        }
+        if (!(r.responses || []).length) {
+          thread.appendChild(el("p", "muted", "لا ردود بعد."));
+        }
+
+        const notes = $("dNotes");
+        notes.innerHTML = "";
+        for (const n of r.internalNotes || []) {
+          const b = el("div", "note-box");
+          b.appendChild(document.createTextNode(n.content));
+          b.appendChild(el("span", "t muted", " · " + fmtDate(n.createdAt) + " · " + (n.adminId || "")));
+          notes.appendChild(b);
+        }
+        if (!(r.internalNotes || []).length) notes.appendChild(el("p", "muted", "لا ملاحظات داخلية."));
+
+        const hist = $("dHistory");
+        hist.innerHTML = "";
+        for (const h of r.statusHistory || []) {
+          hist.appendChild(el("div", null,
+            fmtDate(h.timestamp) + " — " +
+            (h.previousStatus ? (STATUS_LABELS[h.previousStatus] || h.previousStatus) + " ← " : "إنشاء ← ") +
+            (STATUS_LABELS[h.newStatus] || h.newStatus) + " (" + (h.changedBy || "") + ")"));
+        }
+
+        $("dStatus").value = r.status;
+        $("dPriority").value = r.priority;
+        $("replyAdvance").checked = false;
+        $("replyText").value = "";
+        $("noteText").value = "";
+      }
+
+      async function patchSelected(patch, okMsg) {
+        if (!state.selectedId) return;
+        try {
+          const updated = await api("/admin-panel/feedback/" + encodeURIComponent(state.selectedId), {
+            method: "PATCH",
+            body: JSON.stringify(patch),
+          });
+          toast(okMsg);
+          await loadStats();
+          await loadList(true);
+          await openDetail(state.selectedId);
+          return updated;
+        } catch (e) {
+          if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
+        }
+      }
+      $("sendReplyBtn").addEventListener("click", () => {
+        const text = $("replyText").value.trim();
+        if (!text) { toast("اكتب نص الرد أولًا.", true); return; }
+        const patch = { response: text };
+        if ($("replyAdvance").checked) patch.status = "in_progress";
+        patchSelected(patch, "تم إرسال الرد إلى المستخدم.");
+      });
+      $("saveMetaBtn").addEventListener("click", () => {
+        patchSelected(
+          { status: $("dStatus").value, priority: $("dPriority").value },
+          "تم حفظ الحالة والأولوية."
+        );
+      });
+      $("sendNoteBtn").addEventListener("click", () => {
+        const text = $("noteText").value.trim();
+        if (!text) { toast("اكتب الملاحظة أولًا.", true); return; }
+        patchSelected({ internalNote: text }, "أُضيفت الملاحظة الداخلية.");
+      });
+
+      async function refreshAll() {
+        try {
+          await loadStats();
+          await loadList(true);
+          if (state.selectedId) await openDetail(state.selectedId);
+        } catch (e) {
+          if (e.message !== "unauthorized") toast("تعذّر التحديث: " + e.message, true);
+        }
+      }
+      $("refreshBtn").addEventListener("click", refreshAll);
+
+      // Boot: straight into the app when a token is already stored.
+      if (state.token) {
+        showApp();
+        refreshAll();
+      } else {
+        showGate();
+      }
+    </script>
+  </body>
+</html>
