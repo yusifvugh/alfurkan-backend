@@ -79,18 +79,24 @@ describe("membership authorization", () => {
 });
 
 describe("role-permission matrix", () => {
-  it("grants owner every MVP permission and denies non-MVP send to non-owners", () => {
+  it("grants notification sending to owner and content_reviewer only", () => {
     expect(roleHasPermission("owner", "admins.manage")).toBe(true);
     expect(roleHasPermission("owner", "config.update")).toBe(true);
     expect(roleHasPermission("support_agent", "admins.manage")).toBe(false);
     expect(roleHasPermission("support_agent", "feedback.read")).toBe(true);
-    // notifications.send is reserved/deferred: not an MVP permission for anyone.
-    expect(roleHasPermission("content_reviewer", "notifications.send")).toBe(false);
+    // notifications.send became an MVP permission with the FCM launch:
+    // content_reviewer owns announcements; support/technical/auditor may not.
+    expect(roleHasPermission("content_reviewer", "notifications.send")).toBe(true);
+    expect(roleHasPermission("owner", "notifications.send")).toBe(true);
+    expect(roleHasPermission("support_agent", "notifications.send")).toBe(false);
+    expect(roleHasPermission("technical_admin", "notifications.send")).toBe(false);
+    expect(roleHasPermission("auditor", "notifications.send")).toBe(false);
   });
 
-  it("filters deferred permissions out of effective MVP permission lists", () => {
+  it("includes notifications.send only in sender roles' effective lists", () => {
     for (const role of ["owner", "technical_admin", "support_agent", "content_reviewer", "auditor"] as const) {
-      expect(permissionsForRole(role).includes("notifications.send")).toBe(false);
+      const expected = role === "owner" || role === "content_reviewer";
+      expect(permissionsForRole(role).includes("notifications.send")).toBe(expected);
     }
   });
 

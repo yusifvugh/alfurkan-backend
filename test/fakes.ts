@@ -16,6 +16,7 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     FIREBASE_PROJECT_ID: "test-project",
     EXPECTED_FIREBASE_PROJECT_ID: "test-project",
     STEP_UP_WINDOW_MINUTES: 5,
+    APPCHECK_MODE: "monitor",
     RATE_LIMIT_FEEDBACK_PER_DAY: 10,
     RATE_LIMIT_SENSITIVE_PER_HOUR: 1000,
     CRON_SECRET: "test-cron-secret-0123456789",

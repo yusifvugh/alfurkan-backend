@@ -52,6 +52,7 @@ const MVP = new Set<Permission>([
   "admins.revoke",
   "devices.read",
   "notifications.read",
+  "notifications.send",
   "monitoring.read",
   "config.read",
   "config.update",

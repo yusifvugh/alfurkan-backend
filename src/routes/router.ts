@@ -1,4 +1,4 @@
-import { authenticate, verifyAppCheckOnly, verifyDashboardToken, type Identity, type TokenVerifier } from "../services/authService.js";
+import { authenticate, verifyAppCheckOnly, verifyDashboardToken, type AppCheckMode, type AppCheckVerifier, type Identity, type TokenVerifier } from "../services/authService.js";
 import { authorize } from "../services/membershipService.js";
 import type { AuthPolicy, Permission } from "../domain/roles.js";
 import type { Membership } from "../domain/membership.js";
@@ -8,8 +8,9 @@ import type { AdminUserReader } from "../services/mfaService.js";
 import type { InvitationCrypto } from "../services/invitationService.js";
 import type { EmailProvider } from "../services/emailProvider.js";
 import type { AdminActions } from "../services/adminActions.js";
+import type { PushSender } from "../services/pushService.js";
 import { resolveRequestId } from "../lib/context.js";
-import { toErrorResponse } from "../lib/errors.js";
+import { forbiddenAppCheck, toErrorResponse } from "../lib/errors.js";
 import { createLogger } from "../lib/logger.js";
 import { sendJson, isStatusResult } from "../http/respond.js";
 import type { VercelRequestLike, VercelResponseLike } from "../http/types.js";
@@ -22,6 +23,11 @@ export interface Deps {
   crypto: InvitationCrypto;
   emailProvider: EmailProvider;
   adminActions: AdminActions;
+  /** Optional so unit tests can run without Firebase messaging. */
+  pushSender?: PushSender;
+  /** Optional App Check verifier; mode defaults to config ("monitor"). */
+  appCheckVerifier?: AppCheckVerifier;
+  appCheckMode?: AppCheckMode;
 }
 export interface Ctx {
   req: VercelRequestLike;
@@ -95,6 +101,20 @@ export function createRouter(routes: Route[], deps: Deps) {
           ? await verifyDashboardToken(req.headers, deps.config.ADMIN_DASHBOARD_TOKEN)
           : await authenticate(req.headers, authDeps);
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
+      // App Check (Play Integrity): protect user/public surfaces from abuse
+      // of the free quotas. "monitor" (default) only logs; "enforce"
+      // rejects missing/invalid tokens; dashboard_token routes are exempt
+      // (they authenticate with the shared secret, not a Firebase session).
+      const appCheckMode = deps.appCheckMode ?? deps.config.APPCHECK_MODE ?? "monitor";
+      if (deps.appCheckVerifier && appCheckMode !== "off" && route.policy !== "dashboard_token") {
+        const acHeader = req.headers["x-firebase-appcheck"];
+        const acToken = Array.isArray(acHeader) ? acHeader[0] : acHeader;
+        const acOk = acToken ? await deps.appCheckVerifier.verify(acToken) : false;
+        if (!acOk) {
+          if (appCheckMode === "enforce") throw forbiddenAppCheck();
+          logger.warn("appcheck_invalid_or_missing", { requestId, policy: route.policy });
+        }
+      }
       const result = await route.handler({ req, identity, membership, params, body: req.body, headers: req.headers, requestId, deps });
       if (result === undefined) return res.status(204).end();
       if (isStatusResult(result)) return sendJson(res, result.__alfurkanStatus, result.body);

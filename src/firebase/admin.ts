@@ -1,10 +1,14 @@
 import { cert, getApps, initializeApp, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import { getMessaging } from "firebase-admin/messaging";
+import { getAppCheck } from "firebase-admin/app-check";
 import type { AppConfig } from "../config/env.js";
 import type { TokenVerifier, VerifiedToken } from "../services/authService.js";
 import type { AdminUserReader } from "../services/mfaService.js";
 import type { AdminActions, GenerateEmailLinkOptions } from "../services/adminActions.js";
+import type { PushSender } from "../services/pushService.js";
+import type { AppCheckVerifier } from "../services/authService.js";
 
 let app: App | null = null;
 
@@ -86,6 +90,66 @@ export function makeUserReader(config: AppConfig): AdminUserReader {
 
 export function makeFirestore(config: AppConfig) {
   return getFirestore(getFirebaseApp(config));
+}
+
+const INVALID_TOKEN_CODES = new Set([
+  "messaging/registration-token-not-registered",
+  "messaging/invalid-registration-token",
+  "messaging/invalid-argument",
+]);
+
+/**
+ * Real FCM sender (Cloud Messaging is a no-cost product on every plan).
+ * Sends are best-effort at the call site; permanently invalid tokens are
+ * reported back so the caller can delete them from user_devices.
+ */
+export function makePushSender(config: AppConfig): PushSender {
+  const messaging = getMessaging(getFirebaseApp(config));
+  const toMessage = (p: { title: string; body: string; data?: Record<string, string> }) => ({
+    notification: { title: p.title, body: p.body },
+    data: p.data ?? {},
+    android: { priority: "high" as const },
+  });
+  return {
+    async sendToTopic(topic, payload) {
+      await messaging.send({ topic, ...toMessage(payload) });
+    },
+    async sendToTokens(tokens, payload) {
+      if (tokens.length === 0) return { invalidTokens: [] };
+      const res = await messaging.sendEachForMulticast({
+        tokens,
+        ...toMessage(payload),
+      });
+      const invalidTokens: string[] = [];
+      res.responses.forEach((r, i) => {
+        if (!r.success && r.error && INVALID_TOKEN_CODES.has(r.error.code)) {
+          invalidTokens.push(tokens[i]!);
+        }
+      });
+      return { invalidTokens };
+    },
+    async subscribeToTopic(tokens, topic) {
+      if (tokens.length > 0) await messaging.subscribeToTopic(tokens, topic);
+    },
+    async unsubscribeFromTopic(tokens, topic) {
+      if (tokens.length > 0) await messaging.unsubscribeFromTopic(tokens, topic);
+    },
+  };
+}
+
+/** App Check token verifier (Play Integrity on Android). Free product. */
+export function makeAppCheckVerifier(config: AppConfig): AppCheckVerifier {
+  const appCheck = getAppCheck(getFirebaseApp(config));
+  return {
+    async verify(token: string): Promise<boolean> {
+      try {
+        await appCheck.verifyToken(token);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
 }
 
 export function makeAdminActions(config: AppConfig): AdminActions {

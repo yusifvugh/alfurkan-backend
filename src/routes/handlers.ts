@@ -28,6 +28,16 @@ import {
   telegramConfig,
 } from "../services/telegramService.js";
 import { writeAudit } from "../services/auditService.js";
+import {
+  listMyNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  registerUserDevice,
+  sendNotification,
+  unregisterUserDevice,
+  NOTIFICATION_KINDS,
+  NOTIFICATION_ROUTES,
+} from "../services/notificationService.js";
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
 import { respondWith } from "../http/respond.js";
 import { randomUUID } from "node:crypto";
@@ -183,6 +193,11 @@ const releaseBody = z.object({
   titleAr: nonEmpty(120).optional(),
   messageAr: nonEmpty(600).optional(),
   force: z.boolean().optional(),
+  // When true, publishing also broadcasts an update announcement
+  // (in-app inbox record + FCM topic push).
+  announce: z.boolean().optional(),
+  announceTitle: nonEmpty(120).optional(),
+  announceBody: nonEmpty(600).optional(),
 });
 
 async function getReleaseHandler(ctx: Ctx) {
@@ -192,13 +207,118 @@ async function getReleaseHandler(ctx: Ctx) {
 async function updateReleaseHandler(ctx: Ctx) {
   const platform = ctx.params["platform"]!;
   const body = parse(releaseBody, ctx.body);
-  return updateRelease(
+  const release = await updateRelease(
     ctx.deps.store,
     ctx.identity,
     platform,
     body,
     ctx.requestId,
   );
+  if (body.announce) {
+    await sendNotification(ctx.deps.store, ctx.deps.pushSender, {
+      title: body.announceTitle ?? body.titleAr ?? "تحديث جديد للتطبيق",
+      body:
+        body.announceBody ??
+        body.messageAr ??
+        `الإصدار ${release.latestVersionName} متوفر الآن`,
+      kind: "release",
+      route: "releases",
+    });
+    await writeAudit(ctx.deps.store, {
+      actorUid: ctx.identity.uid,
+      action: "release.announced",
+      targetType: "release",
+      targetId: platform,
+      requestId: ctx.requestId,
+    });
+  }
+  return release;
+}
+
+// ── Notification center + user devices ──────────────────────────────────
+
+const deviceBody = z.object({
+  token: z.string().min(16).max(512),
+  platform: z.enum(["android"]).default("android"),
+});
+
+async function registerMyDeviceHandler(ctx: Ctx) {
+  const body = parse(deviceBody, ctx.body);
+  const device = await registerUserDevice(
+    ctx.deps.store,
+    ctx.identity.uid,
+    body.token,
+    body.platform,
+    ctx.deps.pushSender,
+  );
+  return { deviceId: device.deviceId, registered: true };
+}
+
+async function unregisterMyDeviceHandler(ctx: Ctx) {
+  const body = parse(deviceBody, ctx.body);
+  await unregisterUserDevice(
+    ctx.deps.store,
+    ctx.identity.uid,
+    body.token,
+    ctx.deps.pushSender,
+  );
+  return undefined;
+}
+
+async function myNotificationsHandler(ctx: Ctx) {
+  const q = parse(
+    z.object({ limit: z.coerce.number().int().min(1).max(100).optional() }),
+    queryOf(ctx),
+  );
+  const notifications = await listMyNotifications(
+    ctx.deps.store,
+    ctx.identity.uid,
+    q.limit ?? 50,
+  );
+  return { notifications, count: notifications.length };
+}
+
+async function markMineReadHandler(ctx: Ctx) {
+  await markNotificationRead(
+    ctx.deps.store,
+    ctx.identity.uid,
+    ctx.params["notificationId"]!,
+  );
+  return undefined;
+}
+
+async function markAllMineReadHandler(ctx: Ctx) {
+  const marked = await markAllNotificationsRead(ctx.deps.store, ctx.identity.uid);
+  return { marked };
+}
+
+const sendNotificationBody = z.object({
+  title: nonEmpty(120),
+  body: nonEmpty(600),
+  kind: z.enum(NOTIFICATION_KINDS).optional(),
+  route: z.enum(NOTIFICATION_ROUTES).optional(),
+  targetUid: nonEmpty(128).optional(),
+  feedbackId: nonEmpty(128).optional(),
+  expiresInDays: z.number().int().min(1).max(365).optional(),
+});
+
+async function adminSendNotificationHandler(ctx: Ctx) {
+  const body = parse(sendNotificationBody, ctx.body);
+  await guardSensitive(ctx, "notifications.send");
+  const { notification, pushed } = await sendNotification(
+    ctx.deps.store,
+    ctx.deps.pushSender,
+    body,
+  );
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "notifications.send",
+    targetType: "notification",
+    targetId: notification.notificationId,
+    requestId: ctx.requestId,
+    changeSummary: notification.targetUid ? "user" : "broadcast",
+  });
+  return respondWith(202, { notificationId: notification.notificationId, pushed });
 }
 
 function queryOf(ctx: Ctx): Record<string, string> {
@@ -272,13 +392,26 @@ async function adminFeedbackPatchHandler(ctx: Ctx) {
   ) {
     throw forbiddenPermission();
   }
-  return updateAdminFeedback(
+  const updated = await updateAdminFeedback(
     ctx.deps.store,
     ctx.identity,
     ctx.params["feedbackId"]!,
     body,
     ctx.requestId,
   );
+  // A developer reply wakes the user up: durable inbox record + FCM push.
+  // Best-effort: sendNotification never throws for push failures.
+  if (body.response) {
+    await sendNotification(ctx.deps.store, ctx.deps.pushSender, {
+      title: "رد جديد من المطوّر",
+      body: body.response.slice(0, 140),
+      kind: "reply",
+      route: "chat",
+      targetUid: updated.uid,
+      feedbackId: updated.feedbackId,
+    });
+  }
+  return updated;
 }
 
 async function dashboardStatsHandler(ctx: Ctx) {
@@ -368,6 +501,9 @@ export function buildRoutes(deps: Deps): Route[] {
     { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status", handler: adminFeedbackPatchHandler },
     { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },
+    { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send", handler: adminSendNotificationHandler },
+    // Static dashboard can also broadcast announcements with its token.
+    { method: "POST", pattern: "/admin-panel/notifications/send", policy: "dashboard_token", permission: "notifications.send", handler: adminSendNotificationHandler },
   ];
 }
 
@@ -394,6 +530,13 @@ export function buildFeedbackRoutes(deps: Deps): Route[] {
     { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
     { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: getReleaseHandler },
+    // Notification center + FCM device registration (same verified session
+    // as feedback; anonymous accounts are first-class users here).
+    { method: "POST", pattern: "/me/devices", policy: "authenticated", handler: registerMyDeviceHandler },
+    { method: "POST", pattern: "/me/devices/unregister", policy: "authenticated", handler: unregisterMyDeviceHandler },
+    { method: "GET", pattern: "/me/notifications", policy: "authenticated", handler: myNotificationsHandler },
+    { method: "POST", pattern: "/me/notifications/read-all", policy: "authenticated", handler: markAllMineReadHandler },
+    { method: "POST", pattern: "/me/notifications/{notificationId}/read", policy: "authenticated", handler: markMineReadHandler },
   ];
 }
 

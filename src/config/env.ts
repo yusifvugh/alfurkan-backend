@@ -27,6 +27,9 @@ const schema = z
     TELEGRAM_CHAT_ID: z.string().optional(),
     EXPECTED_FIREBASE_PROJECT_ID: z.string().min(1),
     STEP_UP_WINDOW_MINUTES: int(5),
+    // App Check rollout: "monitor" (default) logs invalid/missing tokens
+    // but never blocks; "enforce" rejects them; "off" skips verification.
+    APPCHECK_MODE: z.enum(["off", "monitor", "enforce"]).default("monitor"),
     RATE_LIMIT_FEEDBACK_PER_DAY: int(10),
     // Generic abuse guard for sensitive endpoints (invite/accept/step-up). Configurable;
     // not an Owner-approved product number, just a safe default.

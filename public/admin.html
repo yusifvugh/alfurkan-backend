@@ -217,6 +217,29 @@
       <main>
         <div class="stats" id="statsRow"></div>
 
+        <section class="panel" style="margin-bottom:16px" aria-label="إرسال إعلان">
+          <h2>إرسال إعلان للتطبيق</h2>
+          <p class="muted">يصل فورًا عبر FCM ويُحفظ في مركز إشعارات التطبيق لكل المستخدمين.</p>
+          <label class="field" for="annTitle">العنوان</label>
+          <input type="text" id="annTitle" maxlength="120" placeholder="عنوان الإعلان…" />
+          <label class="field" for="annBody">النص</label>
+          <textarea id="annBody" maxlength="600" placeholder="نص الإعلان…"></textarea>
+          <label class="field" for="annRoute">يفتح عند النقر</label>
+          <select id="annRoute">
+            <option value="reader">القارئ (الرئيسية)</option>
+            <option value="chat">محادثة المطوّر</option>
+            <option value="releases">تحديث التطبيق</option>
+            <option value="prayer">مواقيت الصلاة</option>
+            <option value="azkar">الأذكار</option>
+            <option value="khatma">الختمة</option>
+            <option value="settings">إعدادات الإشعارات</option>
+          </select>
+          <div style="margin-top:12px">
+            <button class="btn" id="annSendBtn" type="button">إرسال الإعلان</button>
+            <span class="muted" id="annState" role="status"></span>
+          </div>
+        </section>
+
         <div class="toolbar">
           <div>
             <label class="field" for="statusFilter">الحالة</label>
@@ -679,6 +702,30 @@
           if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
         }
       }
+      $("annSendBtn").addEventListener("click", async () => {
+        const title = $("annTitle").value.trim();
+        const body = $("annBody").value.trim();
+        if (!title || !body) { toast("اكتب عنوان الإعلان ونصّه أولًا.", true); return; }
+        const btn = $("annSendBtn");
+        const stateEl = $("annState");
+        btn.disabled = true;
+        stateEl.textContent = "جارٍ الإرسال…";
+        try {
+          const res = await api("/admin-panel/notifications/send", {
+            method: "POST",
+            body: JSON.stringify({ title, body, kind: "announcement", route: $("annRoute").value || undefined }),
+          });
+          stateEl.textContent = res && res.pushed ? "تم الإرسال ووصول الدفع." : "تم الحفظ في صندوق التطبيق (الدفع غير مهيأ).";
+          toast("تم إرسال الإعلان.");
+          $("annTitle").value = "";
+          $("annBody").value = "";
+        } catch (e) {
+          stateEl.textContent = "";
+          if (e.message !== "unauthorized") toast("فشل الإرسال: " + e.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+      });
       $("sendReplyBtn").addEventListener("click", () => {
         const text = $("replyText").value.trim();
         if (!text) { toast("اكتب نص الرد أولًا.", true); return; }

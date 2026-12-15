@@ -26,6 +26,13 @@ export interface AuthDeps {
   expectedProject: string;
 }
 
+/** Verifies an App Check token (Play Integrity). Returns false if invalid. */
+export interface AppCheckVerifier {
+  verify(token: string): Promise<boolean>;
+}
+
+export type AppCheckMode = "off" | "monitor" | "enforce";
+
 function bearer(headers: Record<string, string | string[] | undefined>): string | null {
   const v = headers["authorization"];
   const first = Array.isArray(v) ? v[0] : v;

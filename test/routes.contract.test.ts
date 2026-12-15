@@ -45,6 +45,14 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read" },
   { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read" },
   { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status" },
+  // Notification center (FCM): user inbox/devices + admin sends.
+  { method: "POST", pattern: "/me/devices", policy: "authenticated" },
+  { method: "POST", pattern: "/me/devices/unregister", policy: "authenticated" },
+  { method: "GET", pattern: "/me/notifications", policy: "authenticated" },
+  { method: "POST", pattern: "/me/notifications/read-all", policy: "authenticated" },
+  { method: "POST", pattern: "/me/notifications/{notificationId}/read", policy: "authenticated" },
+  { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send" },
+  { method: "POST", pattern: "/admin-panel/notifications/send", policy: "dashboard_token", permission: "notifications.send" },
 ];
 
 describe("router contract consistency", () => {
@@ -81,8 +89,10 @@ describe("router contract consistency", () => {
     }
   });
 
-  it("never gates an MVP route on the deferred notifications.send permission", () => {
-    for (const r of routes) expect(r.permission).not.toBe("notifications.send");
+  it("gates notification sends on notifications.send (MVP since FCM launch)", () => {
+    const sends = routes.filter((r) => r.pattern.endsWith("/notifications/send"));
+    expect(sends.length).toBe(2);
+    for (const r of sends) expect(r.permission).toBe("notifications.send");
   });
 
   it("keeps admin routes under /admin/** and the public feedback route at /feedback", () => {
@@ -92,6 +102,7 @@ describe("router contract consistency", () => {
         (r.policy === "dashboard_token" && r.pattern.startsWith("/admin-panel/")) ||
         (r.pattern === "/feedback" || r.pattern.startsWith("/feedback/")) ||
         r.pattern.startsWith("/releases/") ||
+        r.pattern.startsWith("/me/") ||
         r.pattern === "/health";
       expect(ok).toBe(true);
     }
