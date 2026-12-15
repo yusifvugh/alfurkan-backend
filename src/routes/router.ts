@@ -1,4 +1,4 @@
-import { authenticate, verifyAppCheckOnly, verifyDashboardToken, type AppCheckMode, type AppCheckVerifier, type Identity, type TokenVerifier } from "../services/authService.js";
+import { authenticate, verifyAppCheckOnly, type AppCheckMode, type AppCheckVerifier, type Identity, type TokenVerifier } from "../services/authService.js";
 import { authorize } from "../services/membershipService.js";
 import type { AuthPolicy, Permission } from "../domain/roles.js";
 import type { Membership } from "../domain/membership.js";
@@ -83,7 +83,7 @@ export function createRouter(routes: Route[], deps: Deps) {
         res.setHeader("vary", "Origin");
         res.setHeader(
           "access-control-allow-headers",
-          "authorization, content-type, x-firebase-appcheck, idempotency-key, x-step-up-challenge, x-admin-token",
+          "authorization, content-type, x-firebase-appcheck, idempotency-key, x-step-up-challenge",
         );
         res.setHeader("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
       }
@@ -98,7 +98,11 @@ export function createRouter(routes: Route[], deps: Deps) {
       const identity = route.policy === "public"
         ? await verifyAppCheckOnly(req.headers)
         : route.policy === "dashboard_token"
-          ? await verifyDashboardToken(req.headers, deps.config.ADMIN_DASHBOARD_TOKEN)
+          // Dashboard routes (public/admin.html) authenticate with a real
+          // Firebase Bearer session (developer Google login); authorize()
+          // checks the actual membership row. The legacy shared-token
+          // path was removed — there is no synthetic owner anymore.
+          ? await authenticate(req.headers, authDeps)
           : await authenticate(req.headers, authDeps);
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
       // App Check (Play Integrity): protect user/public surfaces from abuse

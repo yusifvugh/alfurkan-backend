@@ -17,9 +17,15 @@ export async function authorize(
   permission?: Permission,
 ): Promise<Membership> {
   if (policy === "dashboard_token") {
-    // The shared dashboard token acts as the owner operator (single-admin
-    // product); the token check itself happened in the router auth step.
-    return { uid: identity.uid, status: "active", roleTemplate: "owner", createdAt: "", updatedAt: "" };
+    // Dashboard routes use a real Firebase Bearer session (developer
+    // Google login). The former shared-token synthetic owner was removed:
+    // every identity must hold a real active membership + permission.
+    const dm = await store.get<Membership>(membershipPath(identity.uid));
+    if (!dm || !isActive(dm)) throw forbiddenPermission();
+    if (permission && !roleHasPermission(dm.roleTemplate, permission)) {
+      throw forbiddenPermission();
+    }
+    return dm;
   }
   if (policy === "public") {
     // App Check already passed; no user identity or membership is involved.
@@ -53,6 +59,29 @@ export async function authorize(
   if (permission && !roleHasPermission(m.roleTemplate, permission)) throw forbiddenPermission();
   return m;
 }
+/**
+ * Provisions (or refreshes) the developer/owner membership after a
+ * verified Google sign-in with the allow-listed developer Gmail. Called
+ * only from POST /admin/auth/google after the email check has passed.
+ */
+export async function ensureDeveloperMembership(
+  store: Store,
+  uid: string,
+): Promise<Membership> {
+  const path = membershipPath(uid);
+  const existing = await store.get<Membership>(path);
+  const now = new Date().toISOString();
+  const membership: Membership = {
+    uid,
+    status: "active",
+    roleTemplate: "owner",
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  await store.set(path, membership);
+  return membership;
+}
+
 export async function listAdmins(store: Store, limit = 100): Promise<Membership[]> {
   return (await store.query("admin_memberships", {
     order: ["createdAt", "desc"],

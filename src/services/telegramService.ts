@@ -75,6 +75,32 @@ export async function sendTelegramMedia(
   });
 }
 
+/** Sends 2+ images as one album (single message, caption on the first). */
+export async function sendTelegramMediaGroup(
+  cfg: TelegramConfig,
+  images: TelegramAttachment[],
+  caption?: string,
+): Promise<boolean> {
+  if (images.length < 2) return false;
+  const form = new FormData();
+  form.append("chat_id", cfg.chatId);
+  form.append(
+    "media",
+    JSON.stringify(
+      images.map((_, i) => ({
+        type: "photo",
+        media: `attach://file${i}`,
+        ...(i === 0 && caption ? { caption: caption.slice(0, 1024) } : {}),
+      })),
+    ),
+  );
+  images.forEach((a, i) => {
+    const bytes = Buffer.from(a.dataBase64, "base64");
+    form.append(`file${i}`, new Blob([new Uint8Array(bytes)], { type: a.mime }), a.name);
+  });
+  return call(cfg, "sendMediaGroup", { method: "POST", body: form });
+}
+
 /** Best effort: a Telegram outage must never fail the feedback submission. */
 export async function notifyFeedbackTelegram(
   cfg: TelegramConfig,
@@ -92,7 +118,23 @@ export async function notifyFeedbackTelegram(
   ].filter((l) => l !== "");
   const message = await sendTelegramMessage(cfg, lines.join("\n"));
   let media = 0;
-  for (const a of attachments.slice(0, 3)) {
+  const images = attachments.filter((a) => a.kind === "image").slice(0, 3);
+  const videos = attachments.filter((a) => a.kind === "video").slice(0, 3);
+  if (images.length > 1) {
+    if (await sendTelegramMediaGroup(cfg, images, record.referenceId)) {
+      media += images.length;
+    } else {
+      // Album failed: fall back to individual sends so nothing is lost.
+      for (const a of images) {
+        if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
+      }
+    }
+  } else {
+    for (const a of images) {
+      if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
+    }
+  }
+  for (const a of videos) {
     if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
   }
   return { message, media };

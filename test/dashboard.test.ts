@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { makeAppHandler } from "../src/routes/handlers.js";
 import { submitFeedback } from "../src/services/feedbackService.js";
+import { ensureDeveloperMembership } from "../src/services/membershipService.js";
 import {
   makeDeps,
-  makeConfig,
   FakeTokenVerifier,
   verifiedToken,
   identity,
@@ -12,19 +12,25 @@ import {
   type TestDeps,
 } from "./fakes.js";
 
-const TOKEN = "d".repeat(40);
-const dashHeaders = (token: string = TOKEN) => ({ "x-admin-token": token });
+const DEV_UID = "dev-1";
+const DEV_HEADERS = () => authHeaders("dev-token");
 
-function depsWithToken(token: string = TOKEN): TestDeps {
+function depsWithOwner(): TestDeps {
   return makeDeps({
-    config: makeConfig({ ADMIN_DASHBOARD_TOKEN: token }),
     tokenVerifier: new FakeTokenVerifier(
-      new Map([["ut", verifiedToken({ uid: "user-1" })]]),
+      new Map([
+        [
+          "dev-token",
+          verifiedToken({ uid: DEV_UID, email: "yusifvugh@gmail.com", emailVerified: true }),
+        ],
+        ["ut", verifiedToken({ uid: "user-1" })],
+      ]),
     ),
   });
 }
 
 async function seed(deps: TestDeps) {
+  await ensureDeveloperMembership(deps.store, DEV_UID);
   const base = {
     type: "suggestion" as const,
     message: "أقترح إضافة وضع ليلي أهدأ لقراءة الليل الطويلة",
@@ -47,40 +53,37 @@ async function seed(deps: TestDeps) {
   return { a, b };
 }
 
-describe("admin dashboard token endpoints", () => {
-  it("fails closed when no dashboard token is configured", async () => {
-    const deps = depsWithToken("");
-    const handler = makeAppHandler(deps);
-    const res = await call(handler, {
-      method: "GET",
-      url: "/admin-panel/feedback",
-      headers: dashHeaders("whatever-token-here-1234567890ab"),
-    });
-    expect(res.statusCode).toBe(401);
-  });
-
-  it("rejects missing and wrong tokens", async () => {
-    const deps = depsWithToken();
+describe("admin dashboard (developer Bearer) endpoints", () => {
+  it("rejects unauthenticated and non-member access", async () => {
+    const deps = depsWithOwner();
+    await seed(deps);
     const handler = makeAppHandler(deps);
     const noTok = await call(handler, { method: "GET", url: "/admin-panel/feedback" });
     expect(noTok.statusCode).toBe(401);
     const wrong = await call(handler, {
       method: "GET",
       url: "/admin-panel/feedback",
-      headers: dashHeaders("x".repeat(40)),
+      headers: authHeaders("unknown-token"),
     });
     expect(wrong.statusCode).toBe(401);
+    // A verified non-admin user has no membership row: 403, never owner.
+    const nonMember = await call(handler, {
+      method: "GET",
+      url: "/admin-panel/feedback",
+      headers: authHeaders("ut"),
+    });
+    expect(nonMember.statusCode).toBe(403);
   });
 
   it("lists, replies, and the reply reaches the app chat (user view)", async () => {
-    const deps = depsWithToken();
+    const deps = depsWithOwner();
     const { a } = await seed(deps);
     const handler = makeAppHandler(deps);
 
     const list = await call(handler, {
       method: "GET",
       url: "/admin-panel/feedback",
-      headers: dashHeaders(),
+      headers: DEV_HEADERS(),
     });
     expect(list.statusCode).toBe(200);
     expect(Array.isArray(list.body)).toBe(true);
@@ -89,7 +92,7 @@ describe("admin dashboard token endpoints", () => {
     const patched = await call(handler, {
       method: "PATCH",
       url: `/admin-panel/feedback/${a.feedbackId}`,
-      headers: dashHeaders(),
+      headers: DEV_HEADERS(),
       body: { response: "شكرًا! وصل اقتراحك وسيُدرس في النسخة القادمة.", status: "in_progress" },
     });
     expect(patched.statusCode).toBe(200);
@@ -97,7 +100,7 @@ describe("admin dashboard token endpoints", () => {
     expect(updated.status).toBe("in_progress");
     expect(updated.responses).toHaveLength(1);
     expect(updated.responses[0]!.message).toContain("شكرًا");
-    expect(updated.responses[0]!.adminId).toBe("dashboard");
+    expect(updated.responses[0]!.adminId).toBe(DEV_UID);
 
     // The submitting user sees the developer reply in their chat thread.
     const mine = await call(handler, {
@@ -111,14 +114,14 @@ describe("admin dashboard token endpoints", () => {
     expect(mineBody.responses[0]!.message).toContain("شكرًا");
   });
 
-  it("reports stats counts", async () => {
-    const deps = depsWithToken();
+  it("reports stats counts and the full overview", async () => {
+    const deps = depsWithOwner();
     await seed(deps);
     const handler = makeAppHandler(deps);
     const res = await call(handler, {
       method: "GET",
       url: "/admin-panel/stats",
-      headers: dashHeaders(),
+      headers: DEV_HEADERS(),
     });
     expect(res.statusCode).toBe(200);
     const stats = res.body as {
@@ -129,5 +132,23 @@ describe("admin dashboard token endpoints", () => {
     expect(stats.total).toBe(2);
     expect(stats.byStatus["received"]).toBe(2);
     expect(stats.unanswered).toBe(2);
+
+    const overview = await call(handler, {
+      method: "GET",
+      url: "/admin-panel/overview",
+      headers: DEV_HEADERS(),
+    });
+    expect(overview.statusCode).toBe(200);
+    const body = overview.body as {
+      feedback: { total: number };
+      counts: { userDevices: { count: number }; notificationsSent: { count: number } };
+      system: { appCheckMode: string };
+      consoleLinks: { crashlytics: string };
+    };
+    expect(body.feedback.total).toBe(2);
+    expect(body.counts.userDevices.count).toBe(0);
+    expect(body.counts.notificationsSent.count).toBe(0);
+    expect(body.system.appCheckMode).toBe("monitor");
+    expect(body.consoleLinks.crashlytics).toContain("/crashlytics");
   });
 });

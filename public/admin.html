@@ -187,6 +187,10 @@
       .empty { text-align: center; color: var(--muted); padding: 36px 10px; line-height: 1.9; }
       kbd { background: var(--card2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-family: ui-monospace, monospace; font-size: 12px; }
     </style>
+    <!-- Firebase (compat) for developer Google sign-in. Config values are
+         public client config served by /admin-panel/public-config. -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   </head>
   <body>
     <!-- ── Token gate ─────────────────────────────────────── -->
@@ -195,12 +199,11 @@
         <div class="gate-ornament"><span class="bar"></span><span class="diamond"></span><span class="bar"></span></div>
         <h1>لوحة تحكم الفرقان</h1>
         <p class="muted" style="line-height:1.8">إدارة بلاغات واقتراحات مستخدمي التطبيق والرد عليهم مباشرة داخل الشات.</p>
-        <label class="field" for="tokenInput">توكن الداش بورد (ADMIN_DASHBOARD_TOKEN)</label>
-        <input type="password" id="tokenInput" autocomplete="current-password" required placeholder="الصق التوكن هنا" />
+        <button class="btn gold block" id="googleBtn" type="button">الدخول بجوجل — حساب المطوّر</button>
+        <p class="muted" style="line-height:1.8">الدخول مقصور على حساب مطوّر جوجل المسجل في الخادم (DEVELOPER_GOOGLE_EMAIL). أي حساب آخر يُرفض تلقائيًا.</p>
         <label class="field" for="apiBaseInput">رابط واجهة الـ API</label>
         <input type="text" id="apiBaseInput" dir="ltr" style="text-align:left" />
         <p class="muted" style="line-height:1.8">اتركه افتراضيًا عند فتح اللوحة من نفس النطاق. عند التشغيل المحلي غيّره إلى <br /><kbd dir="ltr">http://localhost:PORT/api/v1</kbd></p>
-        <button class="btn block" type="submit">دخول اللوحة</button>
         <div class="error hidden" id="gateError"></div>
       </form>
     </section>
@@ -215,6 +218,16 @@
         <button class="btn gold" id="logoutBtn" type="button">خروج</button>
       </header>
       <main>
+        <section aria-label="نظرة شاملة">
+          <h2 style="color:var(--primary); margin:4px 0 10px">نظرة شاملة</h2>
+          <div class="stats" id="overviewGrid"></div>
+          <p class="muted" id="overviewSys" style="margin-bottom:14px"></p>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px">
+            <a class="btn secondary" id="linkCrashlytics" target="_blank" rel="noopener" href="#">الكراش ليتيكس</a>
+            <a class="btn secondary" id="linkAnalytics" target="_blank" rel="noopener" href="#">التحليلات</a>
+            <a class="btn secondary" id="linkPerformance" target="_blank" rel="noopener" href="#">الأداء</a>
+          </div>
+        </section>
         <div class="stats" id="statsRow"></div>
 
         <section class="panel" style="margin-bottom:16px" aria-label="إرسال إعلان">
@@ -237,6 +250,31 @@
           <div style="margin-top:12px">
             <button class="btn" id="annSendBtn" type="button">إرسال الإعلان</button>
             <span class="muted" id="annState" role="status"></span>
+          </div>
+        </section>
+
+        <section class="panel" style="margin-bottom:16px" aria-label="نشر إصدار">
+          <h2>نشر إصدار / تحديث إجباري</h2>
+          <p class="muted">يُحدّث سجل الإصدار الذي يقرأه التطبيق عند الإقلاع. مع «إعلان» يُبث إشعار تحديث لكل المستخدمين.</p>
+          <label class="field" for="relName">اسم الإصدار (مثال 1.1.0)</label>
+          <input type="text" id="relName" maxlength="40" placeholder="1.1.0" />
+          <label class="field" for="relCode">كود الإصدار (رقم صحيح متزايد)</label>
+          <input type="number" id="relCode" min="1" step="1" placeholder="2" />
+          <label class="field" for="relMin">أدنى كود مدعوم (0 = بلا حد)</label>
+          <input type="number" id="relMin" min="0" step="1" placeholder="0" />
+          <label class="field" for="relApk">رابط الـ APK</label>
+          <input type="url" id="relApk" dir="ltr" style="text-align:left" placeholder="https://…" />
+          <label class="field" for="relStore">رابط المتجر (اختياري)</label>
+          <input type="url" id="relStore" dir="ltr" style="text-align:left" placeholder="https://…" />
+          <label class="field" for="relTitle">عنوان الحوار</label>
+          <input type="text" id="relTitle" maxlength="120" />
+          <label class="field" for="relMsg">نص الحوار</label>
+          <textarea id="relMsg" maxlength="600"></textarea>
+          <label class="field"><input type="checkbox" id="relForce" /> تحديث إجباري (لا يمكن تجاهله)</label>
+          <label class="field"><input type="checkbox" id="relAnnounce" /> إرسال إعلان تحديث للمستخدمين مع النشر</label>
+          <div style="margin-top:12px">
+            <button class="btn" id="relPublishBtn" type="button">نشر الإصدار</button>
+            <span class="muted" id="relState" role="status"></span>
           </div>
         </section>
 
@@ -365,7 +403,7 @@
       const SEVERITY_LABELS = { normal: "عادي", annoying: "مزعج", crash: "انهيار" };
 
       const state = {
-        token: sessionStorage.getItem("alfurkan_admin_token") || "",
+        googleUser: null,
         apiBase: localStorage.getItem("alfurkan_admin_api") || (location.origin + "/api/v1"),
         items: [],
         nextCursor: null,
@@ -393,21 +431,26 @@
         return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(d);
       }
       async function api(path, opts = {}) {
+        const headers = {
+          "content-type": "application/json",
+          ...(opts.headers || {}),
+        };
+        if (!state.googleUser) {
+          showGate("سجّل الدخول بجوجل أولًا.");
+          throw new Error("unauthorized");
+        }
+        headers.authorization = "Bearer " + (await state.googleUser.getIdToken());
         const res = await fetch(state.apiBase.replace(/\/$/, "") + path, {
           ...opts,
-          headers: {
-            "content-type": "application/json",
-            "x-admin-token": state.token,
-            ...(opts.headers || {}),
-          },
+          headers,
         });
         const text = await res.text();
         let body = null;
         try { body = text ? JSON.parse(text) : null; } catch { body = text; }
         if (res.status === 401) {
-          sessionStorage.removeItem("alfurkan_admin_token");
-          state.token = "";
-          showGate("التوكن غير صحيح أو منتهٍ — سجّل الدخول من جديد.");
+          state.googleUser = null;
+          try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
+          showGate("الجلسة غير صالحة أو منتهية — سجّل الدخول من جديد.");
           throw new Error("unauthorized");
         }
         if (!res.ok) {
@@ -432,29 +475,47 @@
         $("gate").classList.add("hidden");
         $("app").classList.remove("hidden");
       }
-      $("gateForm").addEventListener("submit", async (ev) => {
-        ev.preventDefault();
-        state.token = $("tokenInput").value.trim();
-        state.apiBase = $("apiBaseInput").value.trim() || (location.origin + "/api/v1");
-        localStorage.setItem("alfurkan_admin_api", state.apiBase);
+      $("googleBtn").addEventListener("click", async () => {
+        const ge = $("gateError");
+        ge.classList.add("hidden");
         try {
-          await api("/admin-panel/stats");
-        } catch (e) {
-          if (e.message !== "unauthorized") {
-            const ge = $("gateError");
-            ge.textContent = "تعذّر الاتصال بالخادم: " + e.message;
-            ge.classList.remove("hidden");
+          state.apiBase = $("apiBaseInput").value.trim() || (location.origin + "/api/v1");
+          localStorage.setItem("alfurkan_admin_api", state.apiBase);
+          const cfgRes = await fetch(state.apiBase.replace(/\/$/, "") + "/admin-panel/public-config");
+          const cfg = await cfgRes.json();
+          if (!cfg.firebaseWeb || !cfg.firebaseWeb.apiKey) {
+            throw new Error("إعدادات دخول جوجل غير مهيأة على الخادم (FIREBASE_WEB_API_KEY).");
           }
-          return;
+          if (!window.firebase) throw new Error("مكتبة Firebase لم تُحمّل — تحقق من الاتصال.");
+          if (!firebase.apps.length) firebase.initializeApp(cfg.firebaseWeb);
+          const provider = new firebase.auth.GoogleAuthProvider();
+          provider.setCustomParameters({
+            login_hint: cfg.developerEmail || undefined,
+            prompt: "select_account",
+          });
+          const result = await firebase.auth().signInWithPopup(provider);
+          const idToken = await result.user.getIdToken();
+          const res = await fetch(state.apiBase.replace(/\/$/, "") + "/admin/auth/google", {
+            method: "POST",
+            headers: { authorization: "Bearer " + idToken, "content-type": "application/json" },
+            body: "{}",
+          });
+          const body = await res.json().catch(() => null);
+          if (!res.ok) {
+            await firebase.auth().signOut();
+            throw new Error((body && body.message) || ("خطأ " + res.status));
+          }
+          state.googleUser = result.user;          showApp();
+          await refreshAll();
+        } catch (e) {
+          if (e && e.code === "auth/popup-closed-by-user") return;
+          ge.textContent = "تعذّر الدخول بجوجل: " + ((e && e.message) || e);
+          ge.classList.remove("hidden");
         }
-        sessionStorage.setItem("alfurkan_admin_token", state.token);
-        $("gateError").classList.add("hidden");
-        showApp();
-        await refreshAll();
       });
-      $("logoutBtn").addEventListener("click", () => {
-        sessionStorage.removeItem("alfurkan_admin_token");
-        state.token = "";
+      $("logoutBtn").addEventListener("click", async () => {
+        state.googleUser = null;
+        try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
         showGate("تم تسجيل الخروج.");
       });
 
@@ -640,7 +701,7 @@
         $("dAttachWrap").classList.toggle("hidden", atts.length === 0);
         $("dAttach").textContent = atts.length
           ? atts.map((a) => a.kind + " · " + a.mime + " · " + Math.round((a.bytes || 0) / 1024) + "KB").join(" | ") +
-            " — تُعرض بيانات المرفقات وصفية فقط، ولا يُخزَّن محتواها في اللوحة."
+            " — محتوى المرفقات موجود في تيليجرام فقط، واللوحة تعرض البيانات الوصفية."
           : "";
 
         const thread = $("dThread");
@@ -726,6 +787,38 @@
           btn.disabled = false;
         }
       });
+      $("relPublishBtn").addEventListener("click", async () => {
+        const btn = $("relPublishBtn");
+        const st = $("relState");
+        const body = {
+          latestVersionCode: parseInt($("relCode").value, 10),
+          latestVersionName: $("relName").value.trim(),
+          minSupportedVersionCode: parseInt($("relMin").value || "0", 10),
+          apkUrl: $("relApk").value.trim(),
+          storeUrl: $("relStore").value.trim() || undefined,
+          titleAr: $("relTitle").value.trim() || undefined,
+          messageAr: $("relMsg").value.trim() || undefined,
+          force: $("relForce").checked,
+          announce: $("relAnnounce").checked,
+        };
+        if (!body.latestVersionName || !body.apkUrl || !Number.isFinite(body.latestVersionCode)) {
+          toast("املأ اسم الإصدار وكوده ورابط الـ APK أولًا.", true);
+          return;
+        }
+        btn.disabled = true;
+        st.textContent = "جارٍ النشر…";
+        try {
+          await api("/admin/releases/android", { method: "PUT", body: JSON.stringify(body) });
+          st.textContent = "تم النشر.";
+          toast("تم نشر الإصدار.");
+          loadOverview().catch(() => {});
+        } catch (e) {
+          st.textContent = "";
+          if (e.message !== "unauthorized") toast("فشل النشر: " + e.message, true);
+        } finally {
+          btn.disabled = false;
+        }
+      });
       $("sendReplyBtn").addEventListener("click", () => {
         const text = $("replyText").value.trim();
         if (!text) { toast("اكتب نص الرد أولًا.", true); return; }
@@ -745,8 +838,38 @@
         patchSelected({ internalNote: text }, "أُضيفت الملاحظة الداخلية.");
       });
 
+      async function loadOverview() {
+        const o = await api("/admin-panel/overview");
+        const grid = $("overviewGrid");
+        grid.innerHTML = "";
+        const cards = [
+          ["آخر إصدار", o.release ? (o.release.latestVersionName + " (+" + o.release.latestVersionCode + ")") : "غير منشور"],
+          ["أجهزة المستخدمين", o.counts.userDevices.count + (o.counts.userDevices.capped ? "+" : "")],
+          ["أجهزة الأدمن", o.counts.adminDevices],
+          ["إشعارات مرسلة", o.counts.notificationsSent.count],
+          ["دعوات معلقة", o.counts.invitations.pending],
+          ["مهام معلقة", o.counts.outboxPending.email + o.counts.outboxPending.adminAction],
+        ];
+        for (const [label, num] of cards) {
+          const c = el("div", "stat");
+          c.appendChild(el("div", "num", num));
+          c.appendChild(el("div", "lab", label));
+          grid.appendChild(c);
+        }
+        const missing = (o.system && o.system.missingConfig) || [];
+        $("overviewSys").textContent =
+          "حالة النظام: " + (missing.length ? ("متغيرات ناقصة: " + missing.join(", ")) : "سليم") +
+          " • فحص التطبيقات: " + (o.system ? o.system.appCheckMode : "-") +
+          (o.counts.notificationsSent.last ? " • آخر إشعار: " + o.counts.notificationsSent.last.title : "");
+        if (o.consoleLinks) {
+          $("linkCrashlytics").href = o.consoleLinks.crashlytics;
+          $("linkAnalytics").href = o.consoleLinks.analytics;
+          $("linkPerformance").href = o.consoleLinks.performance;
+        }
+      }
       async function refreshAll() {
         try {
+          await loadOverview().catch(() => {});
           await loadStats();
           await loadList(true);
           if (state.selectedId) await openDetail(state.selectedId);
@@ -756,13 +879,32 @@
       }
       $("refreshBtn").addEventListener("click", refreshAll);
 
-      // Boot: straight into the app when a token is already stored.
-      if (state.token) {
-        showApp();
-        refreshAll();
-      } else {
+      // Boot: straight into the app when a token is already stored, else
+      // restore a persisted Firebase (Google) session if one exists.
+      (async () => {
+        try {
+          if (window.firebase && !firebase.apps.length) {
+            const cfgRes = await fetch(state.apiBase.replace(/\/$/, "") + "/admin-panel/public-config");
+            const cfg = await cfgRes.json();
+            if (cfg.firebaseWeb && cfg.firebaseWeb.apiKey) {
+              firebase.initializeApp(cfg.firebaseWeb);
+            }
+          }
+          if (window.firebase && firebase.apps.length) {
+            const user = await new Promise((resolve) => {
+              const unsub = firebase.auth().onAuthStateChanged((u) => { unsub(); resolve(u); });
+              setTimeout(() => resolve(null), 1500);
+            });
+            if (user) {
+              state.googleUser = user;
+              showApp();
+              await refreshAll();
+              return;
+            }
+          }
+        } catch (_) {}
         showGate();
-      }
+      })();
     </script>
   </body>
 </html>

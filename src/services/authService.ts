@@ -1,4 +1,3 @@
-import { timingSafeEqual } from "node:crypto";
 import { unauthorized } from "../lib/errors.js";
 
 export interface VerifiedToken {
@@ -40,37 +39,6 @@ function bearer(headers: Record<string, string | string[] | undefined>): string 
   const m = /^Bearer (.+)$/i.exec(first);
   return m ? m[1]! : null;
 }
-// Static admin dashboard auth: a single shared secret (ADMIN_DASHBOARD_TOKEN,
-// >= 32 chars) presented in the `x-admin-token` header. Fails closed when the
-// env token is unset/short or the presented token mismatches (constant-time
-// compare). The synthetic identity acts as the owner operator; every action
-// is still audit-logged with uid "dashboard".
-export async function verifyDashboardToken(
-  headers: Record<string, string | string[] | undefined>,
-  expectedToken: string,
-): Promise<Identity> {
-  const raw = headers["x-admin-token"];
-  const presented = (Array.isArray(raw) ? raw[0] : raw) ?? "";
-  if (
-    !expectedToken ||
-    expectedToken.length < 32 ||
-    presented.length !== expectedToken.length
-  ) {
-    throw unauthorized("Dashboard token not configured or invalid");
-  }
-  const a = Buffer.from(presented);
-  const b = Buffer.from(expectedToken);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    throw unauthorized("Dashboard token not configured or invalid");
-  }
-  return {
-    uid: "dashboard",
-    email: "dashboard@alfurkan.local",
-    emailVerified: true,
-    authTime: Math.floor(Date.now() / 1000),
-  };
-}
-
 // Public non-user endpoints (e.g. the update check): no session required.
 // App Check أُزيل بقرار المنتج ليصل أي جهاز.
 export async function verifyAppCheckOnly(

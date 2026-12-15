@@ -28,6 +28,7 @@ import {
   telegramConfig,
 } from "../services/telegramService.js";
 import { writeAudit } from "../services/auditService.js";
+import { configIssuePaths } from "../config/env.js";
 import {
   listMyNotifications,
   markAllNotificationsRead,
@@ -43,7 +44,7 @@ import { respondWith } from "../http/respond.js";
 import { randomUUID } from "node:crypto";
 import { badRequest, forbiddenPermission, notFound } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
-import { listAdmins } from "../services/membershipService.js";
+import { ensureDeveloperMembership, listAdmins } from "../services/membershipService.js";
 
 const roleEnum = z.enum(["technical_admin", "support_agent", "content_reviewer", "auditor"]);
 const HOUR_MS = 3600_000;
@@ -57,6 +58,49 @@ async function guardSensitive(ctx: Ctx, bucket: string): Promise<void> {
     ctx.deps.config.RATE_LIMIT_SENSITIVE_PER_HOUR,
     HOUR_MS,
   );
+}
+
+/**
+ * Developer Google login: the presented Firebase ID token must belong to
+ * the allow-listed developer Gmail (config DEVELOPER_GOOGLE_EMAIL) with a
+ * verified email. On match, provisions/refreshes the owner membership so
+ * every /admin/* and /admin-panel/* route then works with the same Bearer
+ * session — no shared dashboard token needed for the developer anymore.
+ */
+async function googleAuthHandler(ctx: Ctx) {
+  const expected = ctx.deps.config.DEVELOPER_GOOGLE_EMAIL.toLowerCase();
+  const email = ctx.identity.email.toLowerCase();
+  if (!ctx.identity.emailVerified || email !== expected) {
+    throw forbiddenPermission("Developer Google account required");
+  }
+  await guardSensitive(ctx, "admin.google");
+  const membership = await ensureDeveloperMembership(ctx.deps.store, ctx.identity.uid);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "admin.google_login",
+    targetType: "admin",
+    targetId: ctx.identity.uid,
+    requestId: ctx.requestId,
+  });
+  return {
+    uid: membership.uid,
+    email,
+    roleTemplate: membership.roleTemplate,
+    status: membership.status,
+    permissions: [...ROLE_PERMISSIONS[membership.roleTemplate]],
+  };
+}
+
+/** Public client config for the static dashboard's Google sign-in button. */
+async function publicConfigHandler(ctx: Ctx) {
+  return {
+    developerEmail: ctx.deps.config.DEVELOPER_GOOGLE_EMAIL,
+    firebaseWeb: {
+      apiKey: ctx.deps.config.FIREBASE_WEB_API_KEY,
+      authDomain: ctx.deps.config.FIREBASE_WEB_AUTH_DOMAIN,
+      appId: ctx.deps.config.FIREBASE_WEB_APP_ID,
+    },
+  };
 }
 
 async function me(ctx: Ctx) {
@@ -443,6 +487,78 @@ async function dashboardStatsHandler(ctx: Ctx) {
   return { total: seen.size, byStatus, byCategory, unanswered, capped };
 }
 
+/**
+ * Developer overview for the static dashboard: feedback aggregates,
+ * release state, device/invitation/outbox counts, system config health,
+ * and deep links into Firebase Console (Crashlytics/Analytics expose no
+ * Admin-SDK read API, so the console remains their home — links only).
+ */
+async function overviewHandler(ctx: Ctx) {
+  const feedback = await dashboardStatsHandler(ctx);
+  const [adminDevices, userDeviceRows, notificationRows, invitations, emailPending, adminPending] =
+    await Promise.all([
+      listDevices(ctx.deps.store).catch(() => []),
+      ctx.deps.store.query("user_devices", { limit: 500 }).catch(() => []),
+      ctx.deps.store
+        .query("notifications", { order: ["createdAt", "desc"], limit: 500 })
+        .catch(() => []),
+      listInvitations(ctx.deps.store, ctx.deps.crypto).catch(() => []),
+      ctx.deps.store
+        .query("email_outbox", { where: [["status", "==", "pending"]], limit: 500 })
+        .catch(() => []),
+      ctx.deps.store
+        .query("admin_action_outbox", { where: [["status", "==", "pending"]], limit: 500 })
+        .catch(() => []),
+    ]);
+  let release: unknown = null;
+  try {
+    release = await getRelease(ctx.deps.store, "android");
+  } catch {
+    release = null;
+  }
+  const project = ctx.deps.config.FIREBASE_PROJECT_ID;
+  const lastNotification = (notificationRows as Array<Record<string, unknown>>)[0];
+  return {
+    feedback,
+    release,
+    counts: {
+      adminDevices: (adminDevices as unknown[]).length,
+      userDevices: {
+        count: (userDeviceRows as unknown[]).length,
+        capped: (userDeviceRows as unknown[]).length >= 500,
+      },
+      notificationsSent: {
+        count: (notificationRows as unknown[]).length,
+        last: lastNotification
+          ? {
+              title: lastNotification["title"] ?? null,
+              kind: lastNotification["kind"] ?? null,
+              createdAt: lastNotification["createdAt"] ?? null,
+            }
+          : null,
+      },
+      invitations: {
+        total: invitations.length,
+        pending: invitations.filter((i) => i.status === "pending").length,
+      },
+      outboxPending: {
+        email: (emailPending as unknown[]).length,
+        adminAction: (adminPending as unknown[]).length,
+      },
+    },
+    system: {
+      missingConfig: configIssuePaths(),
+      appCheckMode: ctx.deps.config.APPCHECK_MODE,
+    },
+    consoleLinks: {
+      crashlytics: `https://console.firebase.google.com/project/${project}/crashlytics`,
+      analytics: `https://console.firebase.google.com/project/${project}/analytics`,
+      performance:
+        `https://console.firebase.google.com/project/${project}/performance`,
+    },
+  };
+}
+
 async function submitFeedbackHandler(ctx: Ctx) {
   const h = ctx.headers["idempotency-key"];
   const key = Array.isArray(h) ? h[0] : h;
@@ -477,6 +593,7 @@ export function buildRoutes(deps: Deps): Route[] {
   void createRouter;
   void deps;
   return [
+    { method: "POST", pattern: "/admin/auth/google", policy: "authenticated", handler: googleAuthHandler },
     { method: "GET", pattern: "/admin/me", policy: "active_admin_or_mfa_pending", permission: "admin.profile.read", handler: me },
     { method: "POST", pattern: "/admin/mfa/complete", policy: "mfa_pending", handler: mfaCompleteHandler },
     { method: "POST", pattern: "/admin/step-up/challenges", policy: "active_admin", handler: stepUpIssueHandler },
@@ -495,8 +612,9 @@ export function buildRoutes(deps: Deps): Route[] {
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status", handler: adminFeedbackPatchHandler },
-    // Static dashboard (public/admin.html) via ADMIN_DASHBOARD_TOKEN.
+    // Static dashboard (public/admin.html) via developer Bearer session.
     { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read", handler: dashboardStatsHandler },
+    { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read", handler: overviewHandler },
     { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackListHandler },
     { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status", handler: adminFeedbackPatchHandler },
@@ -530,6 +648,7 @@ export function buildFeedbackRoutes(deps: Deps): Route[] {
     { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
     { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: getReleaseHandler },
+    { method: "GET", pattern: "/admin-panel/public-config", policy: "public", handler: publicConfigHandler },
     // Notification center + FCM device registration (same verified session
     // as feedback; anonymous accounts are first-class users here).
     { method: "POST", pattern: "/me/devices", policy: "authenticated", handler: registerMyDeviceHandler },

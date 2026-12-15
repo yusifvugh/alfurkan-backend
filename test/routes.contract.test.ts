@@ -40,8 +40,9 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status" },
   { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read" },
   { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write" },
-  // Static dashboard (public/admin.html) via ADMIN_DASHBOARD_TOKEN.
+  // Static dashboard (public/admin.html) via developer Bearer session.
   { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read" },
+  { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read" },
   { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read" },
   { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read" },
   { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status" },
@@ -51,6 +52,8 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "GET", pattern: "/me/notifications", policy: "authenticated" },
   { method: "POST", pattern: "/me/notifications/read-all", policy: "authenticated" },
   { method: "POST", pattern: "/me/notifications/{notificationId}/read", policy: "authenticated" },
+  { method: "POST", pattern: "/admin/auth/google", policy: "authenticated" },
+  { method: "GET", pattern: "/admin-panel/public-config", policy: "public" },
   { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send" },
   { method: "POST", pattern: "/admin-panel/notifications/send", policy: "dashboard_token", permission: "notifications.send" },
 ];
@@ -103,6 +106,7 @@ describe("router contract consistency", () => {
         (r.pattern === "/feedback" || r.pattern.startsWith("/feedback/")) ||
         r.pattern.startsWith("/releases/") ||
         r.pattern.startsWith("/me/") ||
+        r.pattern === "/admin-panel/public-config" ||
         r.pattern === "/health";
       expect(ok).toBe(true);
     }

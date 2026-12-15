@@ -148,8 +148,8 @@ export type AuthPolicy =
   | "active_admin_or_mfa_pending"
   | "authenticated"
   | "public"
-  // Static admin dashboard (public/admin.html) authenticated by the shared
-  // ADMIN_DASHBOARD_TOKEN header instead of a Firebase session.
+  // Static admin dashboard (public/admin.html) via a real Firebase Bearer
+  // session (developer Google login); membership is checked for real.
   | "dashboard_token";
 
 // Roles that always require TOTP.
