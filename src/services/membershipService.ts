@@ -60,9 +60,13 @@ export async function authorize(
   return m;
 }
 /**
- * Provisions (or refreshes) the developer/owner membership after a
- * verified Google sign-in with the allow-listed developer Gmail. Called
- * only from POST /admin/auth/google after the email check has passed.
+ * Provisions the developer/owner membership after a verified Google sign-in
+ * with the allow-listed developer Gmail. Called only from
+ * POST /admin/auth/google after the email check has passed.
+ *
+ * An existing membership is returned unchanged: the login must never
+ * resurrect a revoked/suspended admin or silently change a role. Owner is
+ * only bootstrapped when no membership exists yet.
  */
 export async function ensureDeveloperMembership(
   store: Store,
@@ -70,12 +74,13 @@ export async function ensureDeveloperMembership(
 ): Promise<Membership> {
   const path = membershipPath(uid);
   const existing = await store.get<Membership>(path);
+  if (existing) return existing;
   const now = new Date().toISOString();
   const membership: Membership = {
     uid,
     status: "active",
     roleTemplate: "owner",
-    createdAt: existing?.createdAt ?? now,
+    createdAt: now,
     updatedAt: now,
   };
   await store.set(path, membership);

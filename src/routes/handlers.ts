@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { parse, nonEmpty } from "../lib/validation.js";
+import { parse, nonEmpty, safeId } from "../lib/validation.js";
 import { createRouter, type Ctx, type Deps, type Route } from "./router.js";
 import { completeMfa } from "../services/mfaService.js";
 import { issueChallenge, consumeChallengeInTransaction, SENSITIVE_OPERATIONS, type SensitiveOperation } from "../services/stepUpService.js";
@@ -70,7 +70,8 @@ async function guardSensitive(ctx: Ctx, bucket: string): Promise<void> {
 async function googleAuthHandler(ctx: Ctx) {
   const expected = ctx.deps.config.DEVELOPER_GOOGLE_EMAIL.toLowerCase();
   const email = ctx.identity.email.toLowerCase();
-  if (!ctx.identity.emailVerified || email !== expected) {
+  // Empty DEVELOPER_GOOGLE_EMAIL disables the Google bootstrap entirely.
+  if (!expected || !ctx.identity.emailVerified || email !== expected) {
     throw forbiddenPermission("Developer Google account required");
   }
   await guardSensitive(ctx, "admin.google");
@@ -145,7 +146,7 @@ async function resendInvitationHandler(ctx: Ctx) {
   return { invitationId: id, deliveryStatus: "queued" };
 }
 async function acceptInvitationHandler(ctx: Ctx) {
-  const body = parse(z.object({ invitationId: nonEmpty(64) }), ctx.body);
+  const body = parse(z.object({ invitationId: safeId(64) }), ctx.body);
   await guardSensitive(ctx, "invite.accept");
   return acceptInvitation(ctx.deps.store, body.invitationId, ctx.identity, {
     ...ctx.deps.crypto,
@@ -589,9 +590,7 @@ async function submitFeedbackHandler(ctx: Ctx) {
   return respondWith(202, result);
 }
 
-export function buildRoutes(deps: Deps): Route[] {
-  void createRouter;
-  void deps;
+export function buildRoutes(): Route[] {
   return [
     { method: "POST", pattern: "/admin/auth/google", policy: "authenticated", handler: googleAuthHandler },
     { method: "GET", pattern: "/admin/me", policy: "active_admin_or_mfa_pending", permission: "admin.profile.read", handler: me },
@@ -626,13 +625,12 @@ export function buildRoutes(deps: Deps): Route[] {
 }
 
 export function makeHandler(deps: Deps) {
-  return createRouter(buildRoutes(deps), deps);
+  return createRouter(buildRoutes(), deps);
 }
 
 // Public/user routes: the update check and health probe need no identity,
 // feedback needs a verified user identity.
-export function buildFeedbackRoutes(deps: Deps): Route[] {
-  void deps;
+export function buildFeedbackRoutes(): Route[] {
   return [
     {
       method: "GET",
@@ -661,5 +659,5 @@ export function buildFeedbackRoutes(deps: Deps): Route[] {
 
 // Combined router used by the Vercel entry: public + admin routes together.
 export function makeAppHandler(deps: Deps) {
-  return createRouter([...buildFeedbackRoutes(deps), ...buildRoutes(deps)], deps);
+  return createRouter([...buildFeedbackRoutes(), ...buildRoutes()], deps);
 }

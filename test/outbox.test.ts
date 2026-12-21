@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { createInvitation, type Invitation } from "../src/services/invitationService.js";
 import { dispatchEmailOutbox, dispatchAdminActionOutbox } from "../src/cron/dispatch.js";
 import { claimDue, recoverLeases } from "../src/services/outboxService.js";
-import { makeDeps, RecordingEmailProvider, FakeAdminActions } from "./fakes.js";
+import { makeDeps, RecordingEmailProvider, FakeAdminActions, seedStepUpChallenge } from "./fakes.js";
 
 const ttl = 7 * 24 * 3600_000;
 
@@ -16,6 +16,11 @@ describe("email outbox dispatch", () => {
       { email: "dispatch@example.com", roleTemplate: "support_agent", createdByUid: "owner-1", ttlMs: ttl },
       deps.crypto,
       "r",
+      await seedStepUpChallenge(deps.store, {
+        uid: "owner-1",
+        operation: "invite.create",
+        target: "invite.create:support_agent",
+      }),
     );
 
     const result = await dispatchEmailOutbox(deps);
@@ -38,6 +43,11 @@ describe("email outbox dispatch", () => {
       { email: "skip@example.com", roleTemplate: "support_agent", createdByUid: "owner-1", ttlMs: ttl },
       deps.crypto,
       "r",
+      await seedStepUpChallenge(deps.store, {
+        uid: "owner-1",
+        operation: "invite.create",
+        target: "invite.create:support_agent",
+      }),
     );
     const inv = await deps.store.get<Invitation>(`admin_invitations/${s.invitationId}`);
     await deps.store.set(`admin_invitations/${s.invitationId}`, { ...inv, status: "revoked" });

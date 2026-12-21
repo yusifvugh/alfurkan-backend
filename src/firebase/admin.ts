@@ -32,11 +32,19 @@ export function getFirebaseApp(config: AppConfig): App {
     app = existing[0]!;
   } else if (config.FIREBASE_SERVICE_ACCOUNT_JSON) {
     // Serverless hosts (Vercel) have no ADC: use the service account from env.
-    const parsed = JSON.parse(config.FIREBASE_SERVICE_ACCOUNT_JSON) as {
+    let parsed: {
       project_id?: string;
       private_key?: string;
       client_email?: string;
     };
+    try {
+      parsed = JSON.parse(config.FIREBASE_SERVICE_ACCOUNT_JSON) as typeof parsed;
+    } catch {
+      // V8's JSON.parse error message embeds an excerpt of the input, which
+      // for a truncated service account can include private-key material.
+      // Never propagate the original error.
+      throw new Error("FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON");
+    }
     const projectId = parsed.project_id;
     const clientEmail = parsed.client_email;
     const privateKey = parsed.private_key?.replace(/\\n/g, "\n");
@@ -108,7 +116,13 @@ export function makePushSender(config: AppConfig): PushSender {
   const toMessage = (p: { title: string; body: string; data?: Record<string, string> }) => ({
     notification: { title: p.title, body: p.body },
     data: p.data ?? {},
-    android: { priority: "high" as const },
+    android: {
+      priority: "high" as const,
+      // Must match the channel the app creates in WidgetNotification, and the
+      // manifest's default_notification_channel_id for background messages.
+      notification: { channelId: "fcm_alerts" },
+    },
+    apns: { payload: { aps: { sound: "default" } } },
   });
   return {
     async sendToTopic(topic, payload) {

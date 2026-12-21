@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
+import { createHash } from "node:crypto";
 import { makeAppHandler } from "../src/routes/handlers.js";
 import {
   createNotification,
   listMyNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  maxDevicesPerUser,
   registerUserDevice,
   sendNotification,
   unregisterUserDevice,
@@ -41,6 +43,22 @@ describe("notificationService", () => {
     expect(push.subscribed).toEqual(["all_users:token-abcdef-123456"]);
     await unregisterUserDevice(store, "user-1", "token-abcdef-123456", push);
     expect(store.rows("user_devices")).toHaveLength(0);
+  });
+
+  it("caps devices per user by evicting the oldest", async () => {
+    const store = makeMemoryStore();
+    for (let i = 0; i <= maxDevicesPerUser; i++) {
+      // updatedAt is ISO time; force a distinct order without waiting.
+      const token = `token-${i.toString().padStart(4, "0")}-abcdef`;
+      await registerUserDevice(store, "user-1", token);
+      const path = `user_devices/${createHash("sha256").update(token).digest("hex")}`;
+      const row = (await store.get<{ updatedAt: string }>(path))!;
+      await store.set(path, { ...row, updatedAt: new Date(2020, 0, 1, 0, i).toISOString() });
+    }
+    expect(store.rows("user_devices").length).toBe(maxDevicesPerUser);
+    const remaining = store.rows("user_devices").map((r) => r["token"] as string);
+    expect(remaining).not.toContain("token-0000-abcdef");
+    expect(remaining).toContain(`token-${maxDevicesPerUser.toString().padStart(4, "0")}-abcdef`);
   });
 
   it("lists broadcasts + own notifications, tracks reads per user", async () => {

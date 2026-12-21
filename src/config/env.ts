@@ -1,10 +1,5 @@
 import { z } from "zod";
-
-const bool = (d: boolean) =>
-  z
-    .string()
-    .optional()
-    .transform((v) => (v === undefined ? d : v === "true" || v === "1"));
+import { invalidKeyringVersions, parseInvitationKeyring } from "../services/invitationKeys.js";
 
 const int = (d: number) =>
   z
@@ -20,8 +15,6 @@ const schema = z
     // Vercel/Cloud Run have no Application Default Credentials: paste the
     // Firebase service-account JSON (or use workload identity elsewhere).
     FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
-    // App Check is NOT enforced anywhere (removed by product decision);
-    // there is intentionally no REQUIRE_APP_CHECK toggle.
     // Optional Telegram notifications for new feedback (token stays server-side).
     TELEGRAM_BOT_TOKEN: z.string().optional(),
     TELEGRAM_CHAT_ID: z.string().optional(),
@@ -44,16 +37,22 @@ const schema = z
     // Comma-separated allow-list for the admin dashboard origin. Empty = no CORS.
     ALLOWED_ORIGIN: z.string().default(""),
     // Google developer login: only this verified Gmail may provision the
-    // owner membership (POST /admin/auth/google). The Firebase *web* app
-    // config below is public client configuration (not a secret); it only
-    // lets the static dashboard run Google sign-in. Leave empty to disable
-    // the Google button (dashboard then shows a configuration error).
-    DEVELOPER_GOOGLE_EMAIL: z.string().email().default("yusifvugh@gmail.com"),
+    // owner membership (POST /admin/auth/google). Empty (the default) DISABLES
+    // the Google bootstrap, so a deployment that forgets to configure it does
+    // not hand owner to a hardcoded account. The Firebase *web* app config
+    // below is public client configuration (not a secret); it only lets the
+    // static dashboard run Google sign-in.
+    DEVELOPER_GOOGLE_EMAIL: z.union([z.literal(""), z.string().email()]).default(""),
     FIREBASE_WEB_API_KEY: z.string().default(""),
     FIREBASE_WEB_AUTH_DOMAIN: z.string().default(""),
     FIREBASE_WEB_APP_ID: z.string().default(""),
     INVITATION_HMAC_PEPPER: z.string().default(""),
     INVITATION_AES_KEY: z.string().default(""),
+    // Key rotation: the current version plus any older versions still needed
+    // to decrypt pending invitations (see invitationKeys.ts).
+    INVITATION_KEY_VERSION: int(1),
+    INVITATION_AES_KEYS: z.string().default(""),
+    INVITATION_RETAINED_KEY_VERSIONS: z.string().default(""),
   })
   .superRefine((v, ctx) => {
     if (v.FIREBASE_PROJECT_ID !== v.EXPECTED_FIREBASE_PROJECT_ID) {
@@ -80,11 +79,27 @@ const schema = z
           path: ["INVITATION_HMAC_PEPPER"],
         });
       }
-      const aesKey = Buffer.from(v.INVITATION_AES_KEY, "base64");
-      if (aesKey.length !== 32) {
+      let keyring;
+      try {
+        keyring = parseInvitationKeyring({
+          currentKey: v.INVITATION_AES_KEY,
+          keysJson: v.INVITATION_AES_KEYS,
+          keyVersion: v.INVITATION_KEY_VERSION,
+          retained: v.INVITATION_RETAINED_KEY_VERSIONS,
+        });
+      } catch (e) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: "INVITATION_AES_KEY must be a base64-encoded 32-byte key in production",
+          message: e instanceof Error ? e.message : "Invalid invitation keyring",
+          path: ["INVITATION_AES_KEYS"],
+        });
+        return;
+      }
+      const invalid = invalidKeyringVersions(keyring);
+      if (invalid.length) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `Missing or invalid 32-byte AES key for version(s): ${invalid.join(", ")}`,
           path: ["INVITATION_AES_KEY"],
         });
       }

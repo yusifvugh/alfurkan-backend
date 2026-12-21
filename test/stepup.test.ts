@@ -12,9 +12,26 @@ const crypto = makeCrypto();
 const win = { windowMs: 5 * 60_000 };
 
 describe("step-up challenge issuance", () => {
+  it("rejects issuance without a fresh TOTP sign-in", async () => {
+    const store = makeMemoryStore();
+    // No MFA factor on the session.
+    await expect(
+      issueChallenge(store, identity({ uid: "owner-1" }), "invite.create", "invite.create:support_agent", win),
+    ).rejects.toThrow(/TOTP/i);
+    // TOTP happened, but too long ago for the step-up window.
+    const stale = identity({
+      uid: "owner-1",
+      signInSecondFactor: "totp",
+      authTime: Math.floor(Date.now() / 1000) - 3600,
+    });
+    await expect(
+      issueChallenge(store, stale, "invite.create", "invite.create:support_agent", win),
+    ).rejects.toThrow(/TOTP/i);
+  });
+
   it("issues a challenge bound to uid/operation/target", async () => {
     const store = makeMemoryStore();
-    const ch = await issueChallenge(store, identity({ uid: "owner-1" }), "invite.create", "invite.create:support_agent", win);
+    const ch = await issueChallenge(store, identity({ uid: "owner-1", signInSecondFactor: "totp" }), "invite.create", "invite.create:support_agent", win);
     expect(ch.status).toBe("issued");
     expect(ch.uid).toBe("owner-1");
     const stored = await store.get<StepUpChallenge>(`admin_step_up_challenges/${ch.challengeId}`);
@@ -25,7 +42,7 @@ describe("step-up challenge issuance", () => {
 describe("step-up consumption", () => {
   async function issued(over: Partial<StepUpChallenge> = {}) {
     const store = makeMemoryStore();
-    const ch = await issueChallenge(store, identity({ uid: "owner-1" }), "invite.create", "invite.create:support_agent", win);
+    const ch = await issueChallenge(store, identity({ uid: "owner-1", signInSecondFactor: "totp" }), "invite.create", "invite.create:support_agent", win);
     const rec = { ...ch, ...over };
     await store.set(`admin_step_up_challenges/${ch.challengeId}`, rec);
     return { store, ch: rec };
@@ -93,7 +110,7 @@ describe("step-up atomic consumption with a protected mutation", () => {
   it("creates the invitation and consumes the challenge in one transaction; replay creates nothing", async () => {
     const store = makeMemoryStore();
     const actor = identity({ uid: "owner-1" });
-    const ch = await issueChallenge(store, actor, "invite.create", "invite.create:support_agent", win);
+    const ch = await issueChallenge(store, identity({ uid: "owner-1", signInSecondFactor: "totp" }), "invite.create", "invite.create:support_agent", win);
     const proof = { challengeId: ch.challengeId, operation: "invite.create" as const, target: "invite.create:support_agent" };
 
     await createInvitation(

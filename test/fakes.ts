@@ -3,9 +3,11 @@ import type { Deps } from "../src/routes/router.js";
 import type { Identity, TokenVerifier, VerifiedToken } from "../src/services/authService.js";
 import type { AdminUserReader } from "../src/services/mfaService.js";
 import type { InvitationCrypto } from "../src/services/invitationService.js";
+import type { SensitiveOperation } from "../src/services/stepUpService.js";
 import type { EmailProvider, EmailRequest, EmailResult } from "../src/services/emailProvider.js";
 import type { AdminActions, GenerateEmailLinkOptions } from "../src/services/adminActions.js";
 import type { VercelRequestLike, VercelResponseLike, Handler } from "../src/http/types.js";
+import type { Store } from "../src/services/store.js";
 import { makeMemoryStore, type MemoryStore } from "./memoryStore.js";
 
 const AES_KEY = Buffer.alloc(32, 7).toString("base64");
@@ -23,18 +25,21 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     EMAIL_PROVIDER: "noop",
     INVITE_ACTION_URL: "https://admin.example/accept",
     ALLOWED_ORIGIN: "",
-    DEVELOPER_GOOGLE_EMAIL: "yusifvugh@gmail.com",
+    DEVELOPER_GOOGLE_EMAIL: "",
     FIREBASE_WEB_API_KEY: "",
     FIREBASE_WEB_AUTH_DOMAIN: "",
     FIREBASE_WEB_APP_ID: "",
     INVITATION_HMAC_PEPPER: "pepper",
     INVITATION_AES_KEY: AES_KEY,
+    INVITATION_KEY_VERSION: 1,
+    INVITATION_AES_KEYS: "",
+    INVITATION_RETAINED_KEY_VERSIONS: "",
     ...overrides,
   };
 }
 
 export function makeCrypto(): InvitationCrypto {
-  return { pepper: "pepper", aesKey: AES_KEY, keyVersion: 1, retainedKeyVersions: [1] };
+  return { pepper: "pepper", aesKeys: { 1: AES_KEY }, keyVersion: 1, retainedKeyVersions: [1] };
 }
 
 export function identity(over: Partial<Identity> = {}): Identity {
@@ -149,4 +154,24 @@ export async function call(
 // Builds the auth headers for an authenticated request.
 export function authHeaders(token: string, over: Record<string, string> = {}): Record<string, string> {
   return { authorization: `Bearer ${token}`, "x-firebase-appcheck": "ac-ok", ...over };
+}
+
+let stepUpSeq = 0;
+
+/** Seeds an issued step-up challenge and returns the proof the service expects. */
+export async function seedStepUpChallenge(
+  store: Store,
+  opts: { uid: string; operation: SensitiveOperation; target: string },
+): Promise<{ challengeId: string; operation: SensitiveOperation; target: string }> {
+  const challengeId = `ch-test-${++stepUpSeq}`;
+  await store.set(`admin_step_up_challenges/${challengeId}`, {
+    challengeId,
+    uid: opts.uid,
+    operation: opts.operation,
+    target: opts.target,
+    status: "issued",
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  return { challengeId, operation: opts.operation, target: opts.target };
 }

@@ -51,7 +51,8 @@ interface LockRec {
 
 export interface InvitationCrypto {
   pepper: string;
-  aesKey: string;
+  /** AES key per version, so retained versions stay decryptable. */
+  aesKeys: Record<number, string>;
   keyVersion: number;
   retainedKeyVersions: number[];
 }
@@ -76,7 +77,7 @@ export async function createInvitation(
   input: CreateInvitationInput,
   c: InvitationCrypto,
   requestId: string,
-  stepUp?: StepUpProof,
+  stepUp: StepUpProof,
 ): Promise<InvitationSummary> {
   if (!ROLES.includes(input.roleTemplate) || input.roleTemplate === "owner") {
     throw badRequest("Cannot invite owner or invalid role");
@@ -89,7 +90,7 @@ export async function createInvitation(
     invitationId,
     emailHash: hmac(c.pepper, c.keyVersion, email),
     maskedEmail: mask(email),
-    emailCiphertext: encrypt(email, c.aesKey, c.keyVersion),
+    emailCiphertext: encrypt(email, c.aesKeys[c.keyVersion] ?? "", c.keyVersion),
     roleTemplate: input.roleTemplate,
     status: "pending",
     createdByUid: input.createdByUid,
@@ -103,9 +104,7 @@ export async function createInvitation(
   await store.runTransaction(async (tx) => {
     // ---- READ PHASE (Firestore requires all reads before all writes) ----
     const actor: Identity = { uid: input.createdByUid, email: "", emailVerified: true, authTime: 0 };
-    const challenge = stepUp
-      ? await validateChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target)
-      : null;
+    const challenge = await validateChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target);
     // Read all reservation aliases (current + retained key versions) before writes.
     const toSupersede: Invitation[] = [];
     for (const version of c.retainedKeyVersions) {
@@ -117,7 +116,7 @@ export async function createInvitation(
     }
 
     // ---- WRITE PHASE ----
-    if (challenge) markChallengeConsumed(tx, challenge);
+    markChallengeConsumed(tx, challenge);
     for (const existing of toSupersede) {
       tx.set(`admin_invitations/${existing.invitationId}`, { ...existing, status: "superseded" });
     }
@@ -167,18 +166,23 @@ export async function listInvitations(
     invitationId: r.invitationId,
     // Prefer the stored masked form; decrypt server-side only for legacy rows.
     maskedEmail:
-      r.maskedEmail ?? mask(decryptEmailOrEmpty(r.emailCiphertext, crypto.aesKey)),
+      r.maskedEmail ?? mask(decryptEmailOrEmpty(r.emailCiphertext, crypto.aesKeys)),
     roleTemplate: r.roleTemplate,
-    status: r.status,
+    // A pending invitation past its expiry is dead even if nothing wrote the
+    // "expired" status: never show it as still actionable.
+    status:
+      r.status === "pending" && new Date(r.expiresAt).getTime() <= Date.now()
+        ? "expired"
+        : r.status,
     expiresAt: r.expiresAt,
     deliveryStatus: r.deliveryStatus,
   }));
 }
-function decryptEmailOrEmpty(e: EncEnvelope, aesKey: string): string {
+function decryptEmailOrEmpty(e: EncEnvelope, aesKeys: Record<number, string>): string {
   // Legacy rows (no stored mask) may use an older key version; failure is
   // non-fatal and the summary falls back to "***".
   try {
-    return decrypt(e, aesKey);
+    return decrypt(e, aesKeys[e.keyVersion] ?? "");
   } catch {
     return "";
   }
@@ -189,15 +193,13 @@ export async function revokeInvitation(
   id: string,
   actor: Identity,
   requestId: string,
-  stepUp?: StepUpProof,
+  stepUp: StepUpProof,
 ): Promise<void> {
   await store.runTransaction(async (tx) => {
     const inv = await tx.get<Invitation>(`admin_invitations/${id}`);
     if (!inv) throw notFound();
     if (inv.status !== "pending") throw gone("Invitation not pending");
-    if (stepUp) {
-      await consumeChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target);
-    }
+    await consumeChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target);
     tx.set(`admin_invitations/${id}`, {
       ...inv,
       status: "revoked",
@@ -215,16 +217,14 @@ export async function resendInvitation(
   id: string,
   actor: Identity,
   requestId: string,
-  stepUp?: StepUpProof,
+  stepUp: StepUpProof,
 ): Promise<void> {
   const now = new Date();
   await store.runTransaction(async (tx) => {
     const inv = await tx.get<Invitation>(`admin_invitations/${id}`);
     if (!inv) throw notFound();
     if (inv.status !== "pending") throw gone("Invitation not pending");
-    if (stepUp) {
-      await consumeChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target);
-    }
+    await consumeChallengeInTransaction(tx, stepUp.challengeId, actor, stepUp.operation, stepUp.target);
     tx.set(`admin_invitations/${id}`, { ...inv, deliveryStatus: "queued" } satisfies Invitation);
     tx.set(`email_outbox/${id}`, {
       jobId: id,

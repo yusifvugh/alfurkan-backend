@@ -1,10 +1,15 @@
-// Local-only dev server for the admin dashboard: serves public/admin.html
-// plus the real API router (built dist) backed by the in-memory test store.
+// Local-only dev server for the admin API: runs the real router (built dist)
+// against the in-memory store so endpoints can be exercised without Firebase.
+//
 // Usage: npm run build && node tools/dev-dashboard-server.mjs [port]
-// Then open http://localhost:<port>/admin.html and sign in with the token
-// printed at boot (override with ADMIN_DASHBOARD_TOKEN env, >= 32 chars).
+//
+// Then call the API with the printed Bearer token, e.g.:
+//   curl -H 'Authorization: Bearer dev-user-token' \
+//        'http://localhost:8799/api/v1/admin/feedback?status=received'
+//
+// The static dashboard (public/admin.html) is NOT usable here: it signs in
+// with a real Google/Firebase session, which this offline server cannot mint.
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -15,9 +20,6 @@ import { makeMemoryStore } from "../dist/test/memoryStore.js";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const PORT = Number(process.env.PORT || process.argv[2] || 8799);
-// Local dev only: pass tokens via env, or accept the random one printed
-// below at boot. Never hardcode a shared default — this file is committed.
-const TOKEN = process.env.ADMIN_DASHBOARD_TOKEN || randomBytes(24).toString("hex");
 
 const config = {
   NODE_ENV: "development",
@@ -27,6 +29,7 @@ const config = {
   TELEGRAM_BOT_TOKEN: undefined,
   TELEGRAM_CHAT_ID: undefined,
   STEP_UP_WINDOW_MINUTES: 5,
+  APPCHECK_MODE: "off",
   RATE_LIMIT_FEEDBACK_PER_DAY: 1000,
   RATE_LIMIT_SENSITIVE_PER_HOUR: 1000,
   CRON_SECRET: "dev-cron-secret-0123456789",
@@ -36,10 +39,15 @@ const config = {
   INVITE_ACTION_URL: "https://admin.example/accept",
   INVITE_LINK_DOMAIN: undefined,
   ALLOWED_ORIGIN: "",
-  ADMIN_DASHBOARD_TOKEN: TOKEN,
+  DEVELOPER_GOOGLE_EMAIL: "",
+  FIREBASE_WEB_API_KEY: "",
+  FIREBASE_WEB_AUTH_DOMAIN: "",
+  FIREBASE_WEB_APP_ID: "",
   INVITATION_HMAC_PEPPER: "dev-pepper",
   INVITATION_AES_KEY: Buffer.alloc(32, 7).toString("base64"),
 };
+
+const DEV_UID = "user-1";
 
 const deps = {
   store: makeMemoryStore(),
@@ -48,10 +56,10 @@ const deps = {
     async verify(token) {
       if (token === "dev-user-token") {
         return {
-          uid: "user-1",
+          uid: DEV_UID,
           email: "user@example.com",
           emailVerified: true,
-          authTime: 0,
+          authTime: Math.floor(Date.now() / 1000),
           projectId: "dev",
         };
       }
@@ -76,10 +84,19 @@ const deps = {
   },
 };
 
+// The dev token belongs to an active owner so every admin route is reachable.
+await deps.store.set(`admin_memberships/${DEV_UID}`, {
+  uid: DEV_UID,
+  status: "active",
+  roleTemplate: "owner",
+  createdAt: new Date().toISOString(),
+  updatedAt: new Date().toISOString(),
+});
+
 const handler = makeAppHandler(deps);
 
-// Seed sample feedback so the dashboard shows real data on first open.
-const user = { uid: "user-1", email: "user@example.com", emailVerified: true, authTime: 0 };
+// Seed sample feedback so list endpoints show real data on first open.
+const user = { uid: DEV_UID, email: "user@example.com", emailVerified: true, authTime: 0 };
 const samples = [
   {
     type: "suggestion",
@@ -176,6 +193,6 @@ const server = createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log("dashboard dev server on http://localhost:" + PORT + "/admin.html");
-  console.log("ADMIN_DASHBOARD_TOKEN = " + TOKEN);
+  console.log("admin API dev server on http://localhost:" + PORT + "/api/v1");
+  console.log("Bearer token: dev-user-token  (active owner, uid " + DEV_UID + ")");
 });

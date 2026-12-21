@@ -16,6 +16,14 @@ export function makeFirestoreStore(db: Firestore): Store {
     async delete(path: string): Promise<void> {
       await db.doc(path).delete();
     },
+    async batchSet(entries): Promise<void> {
+      if (entries.length === 0) return;
+      const batch = db.batch();
+      for (const { path, data } of entries) {
+        batch.set(db.doc(path), data as Record<string, unknown>);
+      }
+      await batch.commit();
+    },
     async query(collection, opts) {
       let q: FirebaseFirestore.Query = db.collection(collection);
       for (const [f, op, v] of opts?.where ?? []) q = q.where(f, op, v as never);

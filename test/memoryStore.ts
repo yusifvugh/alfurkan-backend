@@ -24,6 +24,9 @@ export function makeMemoryStore(): MemoryStore {
     async delete(path: string): Promise<void> {
       data.delete(path);
     },
+    async batchSet(entries): Promise<void> {
+      for (const { path, data: value } of entries) data.set(path, value);
+    },
     async query(collection, opts): Promise<unknown[]> {
       let rows = [...data.entries()]
         .filter(([k]) => k.startsWith(`${collection}/`))
@@ -44,6 +47,18 @@ export function makeMemoryStore(): MemoryStore {
           const cmp = av < bv ? -1 : av > bv ? 1 : 0;
           return dir === "asc" ? cmp : -cmp;
         });
+        // Cursor support mirrors Firestore's startAfter for the common case
+        // (one cursor value on the ordered field). Rows sharing the exact
+        // cursor value are dropped, which is stricter than Firestore's
+        // document-id tie-break but enough to catch "page 1 repeats" bugs.
+        const cursor = opts.startAfter?.[0];
+        if (cursor !== undefined) {
+          rows = rows.filter((r) => {
+            const rv = r[f];
+            if (typeof rv !== "string" || typeof cursor !== "string") return true;
+            return dir === "asc" ? rv > cursor : rv < cursor;
+          });
+        }
       }
       if (opts?.limit) rows = rows.slice(0, opts.limit);
       return rows;

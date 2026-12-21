@@ -1,9 +1,5 @@
 import { randomUUID } from "node:crypto";
 
-export interface RequestContext {
-  requestId: string;
-}
-
 const HEADERS = ["x-request-id", "x-vercel-id"];
 
 export function newRequestId(): string {

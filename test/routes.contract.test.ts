@@ -59,7 +59,7 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
 ];
 
 describe("router contract consistency", () => {
-  const routes = [...buildFeedbackRoutes(makeDeps()), ...buildRoutes(makeDeps())];
+  const routes = [...buildFeedbackRoutes(), ...buildRoutes()];
 
   it("matches the expected route manifest exactly", () => {
     const actual = routes

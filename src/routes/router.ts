@@ -10,7 +10,7 @@ import type { EmailProvider } from "../services/emailProvider.js";
 import type { AdminActions } from "../services/adminActions.js";
 import type { PushSender } from "../services/pushService.js";
 import { resolveRequestId } from "../lib/context.js";
-import { forbiddenAppCheck, toErrorResponse } from "../lib/errors.js";
+import { badRequest, forbiddenAppCheck, toErrorResponse } from "../lib/errors.js";
 import { createLogger } from "../lib/logger.js";
 import { sendJson, isStatusResult } from "../http/respond.js";
 import type { VercelRequestLike, VercelResponseLike } from "../http/types.js";
@@ -54,9 +54,17 @@ function match(pattern: string, path: string): Record<string, string> | null {
   const params: Record<string, string> = {};
   for (let i = 0; i < pp.length; i++) {
     const p = pp[i]!;
-    const a = ap[i]!;
-    if (p.startsWith("{")) params[p.slice(1, -1)] = decodeURIComponent(a);
-    else if (p !== a) return null;
+    const raw = ap[i]!;
+    if (p.startsWith("{")) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(raw);
+      } catch {
+        // Malformed percent-encoding is a bad path, not a 500.
+        return null;
+      }
+      params[p.slice(1, -1)] = decoded;
+    } else if (p !== raw) return null;
   }
   return params;
 }
@@ -69,6 +77,9 @@ export function createRouter(routes: Route[], deps: Deps) {
   };
   return async (req: VercelRequestLike, res: VercelResponseLike): Promise<unknown> => {
     const requestId = resolveRequestId(req.headers);
+    const startedAt = Date.now();
+    let uid: string | null = null;
+    let routeLabel: string | null = null;
     try {
       // CORS for the admin dashboard. Only an explicitly allow-listed origin
       // gets headers; preflight is answered before authentication.
@@ -85,7 +96,7 @@ export function createRouter(routes: Route[], deps: Deps) {
           "access-control-allow-headers",
           "authorization, content-type, x-firebase-appcheck, idempotency-key, x-step-up-challenge",
         );
-        res.setHeader("access-control-allow-methods", "GET, POST, PATCH, DELETE, OPTIONS");
+        res.setHeader("access-control-allow-methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
       }
       if ((req.method ?? "GET").toUpperCase() === "OPTIONS") {
         return res.status(204).end();
@@ -94,16 +105,21 @@ export function createRouter(routes: Route[], deps: Deps) {
       const path = (req.url ?? "/").split("?")[0]!;
       const route = routes.find((r) => r.method === method && match(r.pattern, path));
       if (!route) return sendJson(res, 404, { code: "not_found", message: "Route not found", requestId });
+      routeLabel = `${route.method} ${route.pattern}`;
       const params = match(route.pattern, path) ?? {};
+      // Path params are interpolated into Firestore document paths by the
+      // services. Reject exactly what Firestore rejects as a document id
+      // ('/' segments, '.' and '..') after decoding, so a client can never
+      // steer a read/write to an unintended path.
+      for (const [name, value] of Object.entries(params)) {
+        if (value.includes("/") || value === "." || value === ".." || value.length > 1500) {
+          throw badRequest(`Invalid path parameter: ${name}`);
+        }
+      }
       const identity = route.policy === "public"
         ? await verifyAppCheckOnly(req.headers)
-        : route.policy === "dashboard_token"
-          // Dashboard routes (public/admin.html) authenticate with a real
-          // Firebase Bearer session (developer Google login); authorize()
-          // checks the actual membership row. The legacy shared-token
-          // path was removed — there is no synthetic owner anymore.
-          ? await authenticate(req.headers, authDeps)
-          : await authenticate(req.headers, authDeps);
+        : await authenticate(req.headers, authDeps);
+      uid = identity.uid;
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
       // App Check (Play Integrity): protect user/public surfaces from abuse
       // of the free quotas. "monitor" (default) only logs; "enforce"
@@ -125,12 +141,28 @@ export function createRouter(routes: Route[], deps: Deps) {
       return sendJson(res, 200, result);
     } catch (err) {
       const { status, body } = toErrorResponse(err, requestId);
-      // Structured, redacted server-side logging (previously 5xx responses
-      // left no trace). Only safe fields: request id, status, error code.
-      const meta = { requestId, status, code: body.code };
+      // Structured, redacted server-side logging. The response body stays
+      // generic, but the log keeps the error identity so a 5xx can actually
+      // be diagnosed (it previously recorded only status + code).
+      const errorName = err instanceof Error ? err.name : typeof err;
+      const errorMessage =
+        err instanceof Error ? err.message.slice(0, 500) : String(err).slice(0, 500);
+      const meta = { requestId, status, code: body.code, errorName, errorMessage };
       if (status >= 500) logger.error("request_failed", meta);
       else logger.warn("request_rejected", meta);
       return sendJson(res, status, body);
+    } finally {
+      // One structured access log per request: latency, outcome and actor are
+      // what a log drain needs for metrics/alerting without a vendor SDK.
+      logger.info("request", {
+        requestId,
+        method: (req.method ?? "GET").toUpperCase(),
+        path: (req.url ?? "/").split("?")[0],
+        route: routeLabel,
+        status: res.statusCode ?? 0,
+        durationMs: Date.now() - startedAt,
+        uid,
+      });
     }
   };
 }

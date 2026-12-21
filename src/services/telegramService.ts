@@ -116,25 +116,33 @@ export async function notifyFeedbackTelegram(
     "",
     record.message.slice(0, 1500),
   ].filter((l) => l !== "");
+  // This runs inside the HTTP request (30s function limit). Each Telegram
+  // call has its own timeout, so an overall deadline keeps a slow Telegram
+  // from timing out a request whose feedback is already persisted.
+  const deadline = Date.now() + 15_000;
+  const timeLeft = () => Date.now() < deadline;
   const message = await sendTelegramMessage(cfg, lines.join("\n"));
   let media = 0;
   const images = attachments.filter((a) => a.kind === "image").slice(0, 3);
   const videos = attachments.filter((a) => a.kind === "video").slice(0, 3);
-  if (images.length > 1) {
+  if (images.length > 1 && timeLeft()) {
     if (await sendTelegramMediaGroup(cfg, images, record.referenceId)) {
       media += images.length;
     } else {
       // Album failed: fall back to individual sends so nothing is lost.
       for (const a of images) {
+        if (!timeLeft()) break;
         if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
       }
     }
   } else {
     for (const a of images) {
+      if (!timeLeft()) break;
       if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
     }
   }
   for (const a of videos) {
+    if (!timeLeft()) break;
     if (await sendTelegramMedia(cfg, a, record.referenceId)) media++;
   }
   return { message, media };

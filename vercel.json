@@ -4,6 +4,14 @@
     "api/index.ts": {
       "maxDuration": 30,
       "memory": 1024
+    },
+    "api/cron/email.ts": {
+      "maxDuration": 60,
+      "memory": 1024
+    },
+    "api/cron/admin_action.ts": {
+      "maxDuration": 60,
+      "memory": 1024
     }
   },
   "rewrites": [

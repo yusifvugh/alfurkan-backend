@@ -1,12 +1,20 @@
 import { describe, it, expect } from "vitest";
 import { makeAppHandler } from "../src/routes/handlers.js";
 import { membershipPath } from "../src/services/membershipService.js";
-import { FakeTokenVerifier, verifiedToken, makeDeps, call, authHeaders } from "./fakes.js";
+import {
+  FakeTokenVerifier,
+  verifiedToken,
+  makeConfig,
+  makeDeps,
+  call,
+  authHeaders,
+} from "./fakes.js";
 
 const DEV = "yusifvugh@gmail.com";
 
 function depsWith(email: string, emailVerified: boolean, uid = "dev-uid") {
   return makeDeps({
+    config: makeConfig({ DEVELOPER_GOOGLE_EMAIL: DEV }),
     tokenVerifier: new FakeTokenVerifier(
       new Map([["google-token", verifiedToken({ uid, email, emailVerified })]]),
     ),
@@ -84,7 +92,7 @@ describe("developer Google login (POST /admin/auth/google)", () => {
   });
 
   it("publishes only public web config (no secrets) at public-config", async () => {
-    const deps = makeDeps();
+    const deps = makeDeps({ config: makeConfig({ DEVELOPER_GOOGLE_EMAIL: DEV }) });
     const handler = makeAppHandler(deps);
     const res = await call(handler, {
       method: "GET",
@@ -99,5 +107,57 @@ describe("developer Google login (POST /admin/auth/google)", () => {
       "appId",
       "authDomain",
     ]);
+  });
+
+  it("is disabled when DEVELOPER_GOOGLE_EMAIL is not configured", async () => {
+    const deps = makeDeps({
+      tokenVerifier: new FakeTokenVerifier(
+        new Map([
+          [
+            "google-token",
+            verifiedToken({ uid: "dev-uid", email: DEV, emailVerified: true }),
+          ],
+        ]),
+      ),
+    }); // config default: empty
+    const handler = makeAppHandler(deps);
+    const res = await call(handler, {
+      method: "POST",
+      url: "/admin/auth/google",
+      headers: authHeaders("google-token"),
+      body: {},
+    });
+    // Even the right person cannot bootstrap when the allow-list is unset.
+    expect(res.statusCode).toBe(403);
+    expect(await deps.store.get(membershipPath("dev-uid"))).toBeNull();
+  });
+
+  it("never resurrects a suspended owner membership", async () => {
+    const deps = depsWith(DEV, true);
+    const handler = makeAppHandler(deps);
+    await deps.store.set(membershipPath("dev-uid"), {
+      uid: "dev-uid",
+      status: "suspended",
+      roleTemplate: "owner",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const res = await call(handler, {
+      method: "POST",
+      url: "/admin/auth/google",
+      headers: authHeaders("google-token"),
+      body: {},
+    });
+    expect(res.statusCode).toBe(200);
+    expect((res.body as { status: string }).status).toBe("suspended");
+    const stored = await deps.store.get<{ status: string }>(membershipPath("dev-uid"));
+    expect(stored?.status).toBe("suspended");
+    // And the suspended session still cannot use admin routes.
+    const me = await call(handler, {
+      method: "GET",
+      url: "/admin/me",
+      headers: authHeaders("google-token"),
+    });
+    expect(me.statusCode).toBe(403);
   });
 });

@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { badRequest, forbiddenPermission, gone } from "../lib/errors.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
-import { writeAudit } from "./auditService.js";
 
 // Finite server-side allowlist of sensitive operations. Only operations
 // with a consuming route may be issued a challenge; previously
@@ -40,6 +39,20 @@ export async function issueChallenge(
   deps: IssueDeps,
 ): Promise<StepUpChallenge> {
   if (!SENSITIVE_OPERATIONS.includes(operation)) throw forbiddenPermission("Operation not allowlisted");
+  // A step-up challenge is only meaningful as proof of a recent MFA sign-in:
+  // without this check any holder of an admin bearer token could issue and
+  // consume its own challenge, so step-up would be a speed bump, not an
+  // assurance boundary.
+  const authAgeMs = Date.now() - identity.authTime * 1000;
+  if (
+    identity.signInSecondFactor !== "totp" ||
+    identity.authTime <= 0 ||
+    authAgeMs > deps.windowMs
+  ) {
+    throw forbiddenPermission(
+      "A fresh TOTP sign-in is required to issue a step-up challenge",
+    );
+  }
   const now = new Date();
   const ch: StepUpChallenge = {
     challengeId: randomUUID(),
@@ -106,12 +119,3 @@ function notFoundChallenge() {
   return badRequest("Challenge not found");
 }
 
-export async function auditStepUp(store: Store, ch: StepUpChallenge, actor: Identity, requestId: string): Promise<void> {
-  await writeAudit(store, {
-    actorUid: actor.uid,
-    action: "stepup.consume",
-    targetType: "step_up_challenge",
-    targetId: ch.challengeId,
-    requestId,
-  });
-}

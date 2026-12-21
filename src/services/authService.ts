@@ -40,7 +40,7 @@ function bearer(headers: Record<string, string | string[] | undefined>): string 
   return m ? m[1]! : null;
 }
 // Public non-user endpoints (e.g. the update check): no session required.
-// App Check أُزيل بقرار المنتج ليصل أي جهاز.
+// Public endpoints intentionally skip App Check so any device can check for updates; non-public routes are verified according to APPCHECK_MODE (monitor by default).
 export async function verifyAppCheckOnly(
   _headers: Record<string, string | string[] | undefined>,
 ): Promise<Identity> {

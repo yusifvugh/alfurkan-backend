@@ -314,18 +314,21 @@ export async function listMyFeedback(
   identity: Identity,
   opts: PageOptions = {},
 ): Promise<UserFeedbackView[]> {
-  const where: Array<[string, "==" | "<=", unknown]> = [
-    ["uid", "==", identity.uid],
-  ];
+  const where: Array<[string, "==", unknown]> = [["uid", "==", identity.uid]];
   if (opts.status) where.push(["status", "==", opts.status]);
-  if (opts.cursor) where.push(["createdAt", "<=", opts.cursor]);
+  // No orderBy/cursor in the query: uid + createdAt needs a composite index,
+  // and a missing index made the chat/feedback list return HTTP 500. Sort
+  // and page in memory instead; the cap bounds the scan.
   const rows = (await store.query("feedback", {
     where,
-    order: ["createdAt", "desc"],
-    ...(opts.cursor ? { startAfter: [opts.cursor] } : {}),
-    limit: clampLimit(opts.limit, 50),
+    limit: 500,
   })) as FeedbackRecord[];
-  return rows.map(toUserView);
+  const sorted = rows
+    .filter((r) => !opts.cursor || r.createdAt <= opts.cursor)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  return sorted
+    .slice(0, clampLimit(opts.limit, 50))
+    .map(toUserView);
 }
 
 export async function getMyFeedback(

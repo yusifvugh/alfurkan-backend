@@ -1,16 +1,17 @@
 openapi: 3.0.3
 info:
   title: AL-FURKAN Backend API
-  version: 0.4.0
+  version: 0.1.0
   description: >
     Contract for the AL-FURKAN backend. The backend is the sole authority
     for privileged authorization. Clients send a Firebase ID token
-    (Authorization: Bearer) on every protected request. App Check was
-    removed by product decision and is NOT enforced (the header is accepted
-    but ignored). Base path in production is /api/v1; the paths below are
-    relative to it.
+    (Authorization: Bearer) on every protected request. App Check
+    (x-firebase-appcheck) is verified according to APPCHECK_MODE: monitor
+    (default, logs only), enforce (rejects), or off. Base path in production
+    is /api/v1; the paths below are relative to it.
 servers:
-  - url: https://api.alfurkan.app/api/v1
+  # Deployed origin (custom domain api.alfurkan.app is planned, not live).
+  - url: https://alfurkan-backend.vercel.app/api/v1
   - url: http://127.0.0.1:3000/api/v1
     description: Local dev / emulator
 security:
@@ -272,17 +273,25 @@ paths:
   /feedback/mine:
     get:
       summary: List my feedback reports (newest first)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50 }
+        - name: cursor
+          in: query
+          description: createdAt of the last item of the previous page
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string, enum: [received, under_review, investigating, in_progress, waiting_for_info, resolved, cannot_reproduce, declined] }
       responses:
         '200':
-          description: Page of my reports
+          description: My reports (bare array, newest first)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/FeedbackSummary' }
+                type: array
+                items: { $ref: '#/components/schemas/FeedbackSummary' }
         '401': { $ref: '#/components/responses/Unauthorized' }
   /feedback/mine/{feedbackId}:
     get:
@@ -355,17 +364,34 @@ paths:
   /admin/feedback:
     get:
       summary: List feedback reports (feedback.read)
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - name: cursor
+          in: query
+          description: createdAt of the last item of the previous page
+          schema: { type: string }
+        - name: status
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: referenceId
+          in: query
+          schema: { type: string }
+        - name: appVersion
+          in: query
+          schema: { type: string }
       responses:
         '200':
-          description: Page of reports
+          description: Reports (bare array, newest first)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/FeedbackSummary' }
+                type: array
+                items: { $ref: '#/components/schemas/FeedbackSummary' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
   /admin/feedback/{feedbackId}:
@@ -535,9 +561,8 @@ paths:
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
   /admin-panel/notifications/send:
     post:
-      summary: Same send operation via the static dashboard token (notifications.send)
+      summary: Same send operation via the dashboard session (notifications.send)
       security: [{ bearerAuth: [] }]
-      x-dashboard-token: true
       requestBody:
         required: true
         content:
@@ -555,6 +580,116 @@ paths:
                 expiresInDays: { type: integer, minimum: 1, maximum: 365 }
       responses:
         '202': { description: Accepted }
+  /admin/auth/google:
+    post:
+      summary: Bootstrap the developer owner membership from a verified Google session
+      description: >
+        The Bearer token must belong to DEVELOPER_GOOGLE_EMAIL with a verified
+        email. An owner membership is created only when none exists; an
+        existing membership is returned unchanged (never resurrected).
+        Disabled when DEVELOPER_GOOGLE_EMAIL is empty.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Membership view
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  uid: { type: string }
+                  email: { type: string }
+                  roleTemplate: { type: string }
+                  status: { type: string }
+                  permissions: { type: array, items: { type: string } }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/public-config:
+    get:
+      summary: Public Firebase web config for the static dashboard
+      security: []
+      responses:
+        '200':
+          description: Public client config (never secrets)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  developerEmail: { type: string, description: 'Empty disables the Google button' }
+                  firebaseWeb:
+                    type: object
+                    properties:
+                      apiKey: { type: string }
+                      authDomain: { type: string }
+                      appId: { type: string }
+  /admin-panel/stats:
+    get:
+      summary: Feedback aggregates for the dashboard (dashboard.read)
+      responses:
+        '200':
+          description: Counts per status/category plus unanswered and capped
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total: { type: integer }
+                  byStatus: { type: object, additionalProperties: { type: integer } }
+                  byCategory: { type: object, additionalProperties: { type: integer } }
+                  unanswered: { type: integer }
+                  capped: { type: boolean, description: true when a bucket hit the 100-row cap }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/overview:
+    get:
+      summary: Developer overview (counts, release, outbox, config health)
+      responses:
+        '200':
+          description: Aggregated overview object
+          content:
+            application/json:
+              schema: { type: object }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/feedback:
+    get:
+      summary: Dashboard alias of /admin/feedback (feedback.read)
+      responses:
+        '200':
+          description: Reports (bare array)
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/FeedbackSummary' }
+  /admin-panel/feedback/{feedbackId}:
+    get:
+      summary: Dashboard alias of /admin/feedback/{feedbackId}
+      parameters:
+        - name: feedbackId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Report detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/FeedbackSummary' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Dashboard alias of the feedback patch
+      parameters:
+        - name: feedbackId
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: Updated report
 components:
   securitySchemes:
     bearerAuth:

@@ -104,6 +104,9 @@ export async function createNotification(
   return record;
 }
 
+/** Maximum FCM devices kept per user; the oldest is evicted beyond it. */
+export const maxDevicesPerUser = 20;
+
 export async function registerUserDevice(
   store: Store,
   uid: string,
@@ -112,6 +115,16 @@ export async function registerUserDevice(
   push?: PushSender,
 ): Promise<UserDevice> {
   const deviceId = deviceDocId(token);
+  // Bound per-user growth: any authenticated account could otherwise create
+  // unlimited device documents. Evict the least recently updated token.
+  const rows = (await store.query("user_devices", {
+    where: [["uid", "==", uid]],
+    limit: maxDevicesPerUser + 1,
+  })) as UserDevice[];
+  if (!rows.some((r) => r.deviceId === deviceId) && rows.length >= maxDevicesPerUser) {
+    rows.sort((a, b) => (a.updatedAt < b.updatedAt ? -1 : 1));
+    await store.delete(`user_devices/${rows[0]!.deviceId}`);
+  }
   const device: UserDevice = {
     deviceId,
     uid,
@@ -212,16 +225,18 @@ export async function listMyNotifications(
   limit = 50,
 ): Promise<UserNotificationView[]> {
   const cap = Math.min(Math.max(limit, 1), 100);
+  // No orderBy here on purpose: targetUid + createdAt needs a composite
+  // Firestore index, and when the index is missing the whole inbox returned
+  // HTTP 500. Sorting happens in memory below; the hard cap bounds the scan.
+  const scanCap = 500;
   const [mine, broadcasts, reads] = await Promise.all([
     store.query("notifications", {
       where: [["targetUid", "==", uid]],
-      order: ["createdAt", "desc"],
-      limit: cap,
+      limit: scanCap,
     }) as Promise<AppNotification[]>,
     store.query("notifications", {
       where: [["targetUid", "==", ""]],
-      order: ["createdAt", "desc"],
-      limit: cap,
+      limit: scanCap,
     }) as Promise<AppNotification[]>,
     store.query("notification_reads", {
       where: [["uid", "==", uid]],
@@ -270,12 +285,13 @@ export async function markAllNotificationsRead(
 ): Promise<number> {
   const items = await listMyNotifications(store, uid, 100);
   const unread = items.filter((i) => !i.read);
-  for (const item of unread) {
-    await store.set(readPath(uid, item.notificationId), {
-      uid,
-      notificationId: item.notificationId,
-      readAt: new Date().toISOString(),
-    });
-  }
+  const readAt = new Date().toISOString();
+  // One batched write instead of up to 100 sequential round trips.
+  await store.batchSet(
+    unread.map((item) => ({
+      path: readPath(uid, item.notificationId),
+      data: { uid, notificationId: item.notificationId, readAt },
+    })),
+  );
   return unread.length;
 }

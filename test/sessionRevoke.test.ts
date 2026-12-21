@@ -22,7 +22,7 @@ describe("session revocation semantics", () => {
       createdAt: "t",
       updatedAt: "t",
     });
-    const actor = identity({ uid: "owner-1" });
+    const actor = identity({ uid: "owner-1", signInSecondFactor: "totp" });
     const ch = await issueChallenge(deps.store, actor, "admin.revoke_sessions", "admin:target-9", { windowMs: 60_000 });
 
     const res = await call(makeHandler(deps), {

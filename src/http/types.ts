@@ -5,6 +5,8 @@ export interface VercelRequestLike {
   body?: unknown;
 }
 export interface VercelResponseLike {
+  /** Set by the platform response; the test double implements it too. */
+  statusCode?: number;
   status(code: number): VercelResponseLike;
   json(body: unknown): unknown;
   setHeader(name: string, value: string): unknown;

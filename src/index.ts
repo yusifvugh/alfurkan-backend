@@ -15,19 +15,23 @@ import {
 } from "./firebase/admin.js";
 import type { InvitationCrypto } from "./services/invitationService.js";
 import type { Handler } from "./http/types.js";
+import { parseInvitationKeyring } from "./services/invitationKeys.js";
 import { resolveRequestPath } from "./http/requestPath.js";
 import { resolveRequestId } from "./lib/context.js";
 import { sendJson } from "./http/respond.js";
 
-const KEY_VERSION = 1;
-const RETAINED_KEY_VERSIONS = [1];
-
 function invitationCrypto(config: AppConfig): InvitationCrypto {
+  const keyring = parseInvitationKeyring({
+    currentKey: config.INVITATION_AES_KEY,
+    keysJson: config.INVITATION_AES_KEYS,
+    keyVersion: config.INVITATION_KEY_VERSION,
+    retained: config.INVITATION_RETAINED_KEY_VERSIONS,
+  });
   return {
     pepper: config.INVITATION_HMAC_PEPPER,
-    aesKey: config.INVITATION_AES_KEY,
-    keyVersion: KEY_VERSION,
-    retainedKeyVersions: RETAINED_KEY_VERSIONS,
+    aesKeys: keyring.keys,
+    keyVersion: keyring.keyVersion,
+    retainedKeyVersions: keyring.retainedKeyVersions,
   };
 }
 
@@ -131,7 +135,8 @@ function healthHandler(req: Parameters<Handler>[0], res: Parameters<Handler>[1])
 // Default export: the /api/v1 application router (public + admin).
 const handler: Handler = async (req, res) => {
   const url = resolveRequestPath(req.url);
-  if ((req.method ?? "GET").toUpperCase() === "GET" && url === "/health") {
+  const pathOnly = url.split("?")[0] ?? url;
+  if ((req.method ?? "GET").toUpperCase() === "GET" && pathOnly === "/health") {
     return await healthHandler(req, res);
   }
   const baseHandler = getAppHandler();

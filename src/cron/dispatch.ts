@@ -63,7 +63,8 @@ export async function dispatchEmailOutbox(deps: Deps): Promise<{ claimed: number
         await completeJob(deps.store, EMAIL, job.jobId, true);
         continue;
       }
-      const email = decrypt(inv.emailCiphertext as EncEnvelope, deps.crypto.aesKey);
+      const envelope = inv.emailCiphertext as EncEnvelope;
+      const email = decrypt(envelope, deps.crypto.aesKeys[envelope.keyVersion] ?? "");
       const link = await deps.adminActions.generateEmailActionLink(email, {
         url: deps.config.INVITE_ACTION_URL,
         handleCodeInApp: true,

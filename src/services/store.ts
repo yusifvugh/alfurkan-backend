@@ -6,6 +6,8 @@ export interface Store {
   get<T = unknown>(path: string): Promise<T | null>;
   set<T = unknown>(path: string, data: T): Promise<void>;
   delete(path: string): Promise<void>;
+  /** Writes many documents in one round trip (Firestore batch). */
+  batchSet(entries: Array<{ path: string; data: unknown }>): Promise<void>;
   query(
     collection: string,
     opts?: {

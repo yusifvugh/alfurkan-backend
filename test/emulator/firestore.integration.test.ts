@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { getAuth } from "firebase-admin/auth";
 import { describe, it, expect, beforeAll } from "vitest";
-import { makeConfig, makeCrypto, identity, RecordingEmailProvider, FakeAdminActions, authHeaders, call } from "../fakes.js";
+import { makeConfig, makeCrypto, identity, RecordingEmailProvider, FakeAdminActions, authHeaders, call, seedStepUpChallenge } from "../fakes.js";
 import { makeFirestoreStore } from "../../src/services/firestoreStore.js";
 import { makeTokenVerifier, makeUserReader, makeAdminActions, makeFirestore, getFirebaseApp } from "../../src/firebase/admin.js";
 import { makeAppHandler } from "../../src/routes/handlers.js";
@@ -117,8 +117,8 @@ d("Firebase Emulator integration", () => {
     const input = { email, roleTemplate: "support_agent" as const, createdByUid: "owner-1", ttlMs: ttl };
     const before = (await deps.store.query("admin_invitations", { limit: 1 })).length;
     await Promise.all([
-      createInvitation(deps.store, input, deps.crypto, "r1"),
-      createInvitation(deps.store, input, deps.crypto, "r2"),
+      createInvitation(deps.store, input, deps.crypto, "r1", await seedStepUpChallenge(deps.store, { uid: "owner-1", operation: "invite.create", target: "invite.create:support_agent" })),
+      createInvitation(deps.store, input, deps.crypto, "r2", await seedStepUpChallenge(deps.store, { uid: "owner-1", operation: "invite.create", target: "invite.create:support_agent" })),
     ]);
     // Supersession only happens through the deterministic reservation lock, so a
     // superseded record proves the two concurrent creates serialized correctly.
@@ -219,6 +219,7 @@ d("Firebase Emulator integration", () => {
       { email, roleTemplate: "technical_admin", createdByUid: "owner-1", ttlMs: ttl },
       deps.crypto,
       "r",
+      await seedStepUpChallenge(deps.store, { uid: "owner-1", operation: "invite.create", target: "invite.create:technical_admin" }),
     );
     const m = await acceptInvitation(deps.store, s.invitationId, identity({ uid: `u-${randomUUID()}`, email }), {
       ...deps.crypto,
