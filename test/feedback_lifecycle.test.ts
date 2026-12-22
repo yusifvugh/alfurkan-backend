@@ -139,6 +139,34 @@ describe("feedback lifecycle", () => {
     expect(rec.responses.length).toBe(1);
     expect(rec.internalNotes.length).toBe(1);
 
+    // Internal notes are gated by their own permission: the auditor has
+    // feedback.read but not feedback.internal_note.read.
+    const ownerDetail = await call(makeAppHandler(d), {
+      method: "GET",
+      url: `/admin/feedback/${feedbackId}`,
+      headers: authHeaders("tadmin"),
+    });
+    expect(
+      (ownerDetail.body as { internalNotes: unknown[] }).internalNotes.length,
+    ).toBe(1);
+    const auditorList = await call(makeAppHandler(d), {
+      method: "GET",
+      url: "/admin/feedback",
+      headers: authHeaders("tauditor"),
+    });
+    expect(auditorList.statusCode).toBe(200);
+    const auditorRow = (auditorList.body as { internalNotes: unknown[]; responses: unknown[] }[])[0]!;
+    expect(auditorRow.internalNotes).toEqual([]);
+    expect(auditorRow.responses.length).toBe(1);
+    const auditorDetail = await call(makeAppHandler(d), {
+      method: "GET",
+      url: `/admin/feedback/${feedbackId}`,
+      headers: authHeaders("tauditor"),
+    });
+    expect(
+      (auditorDetail.body as { internalNotes: unknown[] }).internalNotes,
+    ).toEqual([]);
+
     const denied = await call(makeAppHandler(d), {
       method: "PATCH",
       url: `/admin/feedback/${feedbackId}`,

@@ -12,6 +12,7 @@ import {
   makeFirestore,
   makePushSender,
   makeAppCheckVerifier,
+  makeRemoteConfigClient,
 } from "./firebase/admin.js";
 import type { InvitationCrypto } from "./services/invitationService.js";
 import type { Handler } from "./http/types.js";
@@ -50,6 +51,7 @@ export function buildDeps(config: AppConfig = loadConfig()): Deps {
     pushSender: makePushSender(config),
     appCheckVerifier: makeAppCheckVerifier(config),
     appCheckMode: config.APPCHECK_MODE,
+    remoteConfig: makeRemoteConfigClient(config),
   };
 }
 

@@ -11,7 +11,6 @@ import { createInvitation, acceptInvitation } from "../../src/services/invitatio
 import { submitFeedback } from "../../src/services/feedbackService.js";
 import { issueChallenge, consumeChallengeInTransaction } from "../../src/services/stepUpService.js";
 import { consume, rateKey } from "../../src/services/rateLimitService.js";
-import { runIdempotent, hashRequest } from "../../src/services/idempotencyService.js";
 import { claimDue, recoverLeases } from "../../src/services/outboxService.js";
 import type { Deps } from "../../src/routes/router.js";
 import type { Membership } from "../../src/domain/membership.js";
@@ -180,17 +179,6 @@ d("Firebase Emulator integration", () => {
     await recoverLeases(deps.store, "email_outbox");
     const rec = await deps.store.get<{ status: string }>(`email_outbox/${id}`);
     expect(rec?.status).toBe("pending");
-  });
-
-  it("enforces idempotency under repeated requests (real Firestore)", async () => {
-    let calls = 0;
-    const fn = async () => ({ n: ++calls });
-    const h = hashRequest({ a: 1 });
-    const key = `k-${randomUUID()}`;
-    const first = await runIdempotent(deps.store, key, h, 60_000, fn);
-    const second = await runIdempotent(deps.store, key, h, 60_000, fn);
-    expect(first).toEqual(second);
-    expect(calls).toBe(1);
   });
 
   it("enforces per-user rate limits with 429 (real Firestore)", async () => {

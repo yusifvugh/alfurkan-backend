@@ -70,6 +70,19 @@ export async function getRelease(
   return r ? toPublicRelease(r) : null;
 }
 
+/**
+ * Admin view of the stored release: includes platform, publisher identity and
+ * timestamps (the public endpoint strips them). Matches the OpenAPI
+ * ReleaseRecord contract.
+ */
+export async function getReleaseRecord(
+  store: Store,
+  platform: string,
+): Promise<ReleaseRecord | null> {
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  return store.get<ReleaseRecord>(releasePath(platform));
+}
+
 export async function updateRelease(
   store: Store,
   identity: Identity,

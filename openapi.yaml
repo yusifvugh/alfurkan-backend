@@ -329,6 +329,7 @@ paths:
   /admin/releases/{platform}:
     get:
       summary: Read the stored release record (release.read)
+      description: Admin view (includes platform, publisher and timestamps). Returns JSON null when nothing is published.
       parameters:
         - name: platform
           in: path
@@ -336,13 +337,21 @@ paths:
           schema: { type: string, enum: [android] }
       responses:
         '200':
-          description: Release record
+          description: Release record or JSON null
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ReleaseRecord' }
+              schema:
+                nullable: true
+                $ref: '#/components/schemas/ReleaseRecord'
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
     put:
-      summary: Publish/update a release (release.write)
+      summary: Publish/update a release (release.write; announce also needs notifications.send)
+      description: >
+        The update itself requires release.write. When announce=true the
+        caller must also hold notifications.send, because publishing then
+        broadcasts an update notification (in-app inbox + FCM). The check
+        happens before any write, so a denied announce leaves the release
+        untouched.
       parameters:
         - name: platform
           in: path
@@ -355,10 +364,10 @@ paths:
             schema: { $ref: '#/components/schemas/ReleaseInput' }
       responses:
         '200':
-          description: Stored release record
+          description: Public release view of the stored record
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ReleaseRecord' }
+              schema: { $ref: '#/components/schemas/ReleasePublic' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
   /admin/feedback:
@@ -649,6 +658,57 @@ paths:
             application/json:
               schema: { type: object }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/config:
+    get:
+      summary: Read app feature flags from Remote Config (config.read)
+      description: >
+        Effective values (published template merged over the app defaults),
+        the raw published keys, the known parameter specs and a source marker.
+        source=defaults means Remote Config could not be read and the values
+        shown are only the defaults.
+      responses:
+        '200':
+          description: Remote Config view
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteConfigView' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+    put:
+      summary: Update one or many Remote Config parameters atomically (config.update)
+      description: >
+        Every parameter is validated before anything is published, and the
+        whole update is a single template publish: one invalid value means
+        nothing changes. Known keys only accept their type (booleans exactly
+        "true"/"false"; min_supported_version_code a non-negative integer).
+        Each effective change is written to the audit log (admin_activity_logs).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parameters]
+              properties:
+                parameters:
+                  type: object
+                  minProperties: 1
+                  maxProperties: 50
+                  additionalProperties: { type: string }
+                  description: Parameter key -> new value.
+      responses:
+        '200':
+          description: Published values plus the keys that actually changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parameters: { type: object, additionalProperties: { type: string } }
+                  changed: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /admin-panel/feedback:
     get:
       summary: Dashboard alias of /admin/feedback (feedback.read)
@@ -884,6 +944,34 @@ components:
         messageAr: { type: string }
         force: { type: boolean }
         publishedAt: { type: string, format: date-time }
+    RemoteConfigView:
+      type: object
+      properties:
+        parameters:
+          type: object
+          additionalProperties: { type: string }
+          description: Effective values (published template merged over the defaults).
+        raw:
+          type: object
+          additionalProperties: { type: string }
+          description: Only the keys present in the published template.
+        defaults:
+          type: object
+          additionalProperties: { type: string }
+        specs:
+          type: array
+          items:
+            type: object
+            properties:
+              key: { type: string }
+              type: { type: string, enum: [boolean, integer, string] }
+              defaultValue: { type: string }
+              labelAr: { type: string }
+              descriptionAr: { type: string }
+        source:
+          type: string
+          enum: [remote_config, defaults]
+          description: defaults = Remote Config could not be read; values are not live.
     Error:
       type: object
       required: [code, message, requestId]

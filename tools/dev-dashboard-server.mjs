@@ -82,6 +82,22 @@ const deps = {
     async revokeRefreshTokens() {},
     async generateEmailActionLink() { return "https://example.com/link"; },
   },
+  // In-memory Remote Config so the dashboard's feature-flag tab works offline.
+  remoteConfig: (() => {
+    let parameters = {
+      update_check_enabled: "true",
+      feedback_enabled: "true",
+      liquid_glass_enabled: "false",
+      min_supported_version_code: "0",
+    };
+    return {
+      async getParameters() { return { ...parameters }; },
+      async publishParameters(updates) {
+        parameters = { ...parameters, ...updates };
+        return { ...parameters };
+      },
+    };
+  })(),
 };
 
 // The dev token belongs to an active owner so every admin route is reachable.
@@ -160,6 +176,11 @@ const server = createServer(async (req, res) => {
       const html = await readFile(path.join(root, "public", file));
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
       return res.end(html);
+    }
+    if (pathOnly === "/admin.js") {
+      const js = await readFile(path.join(root, "public", "admin.js"));
+      res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" });
+      return res.end(js);
     }
     if (pathOnly.startsWith("/api/v1")) {
       const body = req.method === "GET" ? undefined : await readBody(req);

@@ -22,7 +22,8 @@ import {
   FEEDBACK_STATUSES,
   FEEDBACK_PRIORITIES,
 } from "../services/feedbackService.js";
-import { getRelease, updateRelease } from "../services/releaseService.js";
+import { getRelease, getReleaseRecord, updateRelease } from "../services/releaseService.js";
+import { readRemoteConfig, updateRemoteConfig } from "../services/remoteConfigService.js";
 import {
   notifyFeedbackTelegram,
   telegramConfig,
@@ -42,7 +43,7 @@ import {
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
 import { respondWith } from "../http/respond.js";
 import { randomUUID } from "node:crypto";
-import { badRequest, forbiddenPermission, notFound } from "../lib/errors.js";
+import { badRequest, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
 import { ensureDeveloperMembership, listAdmins } from "../services/membershipService.js";
 
@@ -209,7 +210,7 @@ async function listAdminsHandler(ctx: Ctx) {
 }
 
 async function registerDeviceHandler(ctx: Ctx) {
-  const body = parse(z.object({ deviceId: nonEmpty(128), fcmToken: nonEmpty(512) }), ctx.body);
+  const body = parse(z.object({ deviceId: safeId(128), fcmToken: nonEmpty(512) }), ctx.body);
   return registerDevice(ctx.deps.store, ctx.identity, body.deviceId, body.fcmToken);
 }
 async function refreshDeviceHandler(ctx: Ctx) {
@@ -226,6 +227,11 @@ function stepUpProof(ctx: Ctx, operation: SensitiveOperation, target: string) {
   const h = ctx.headers["x-step-up-challenge"];
   const challengeId = Array.isArray(h) ? h[0] : h;
   if (!challengeId) throw badRequest("X-Step-Up-Challenge required");
+  // The id is interpolated into a Firestore document path: only the UUIDs
+  // the server issues are accepted (no slashes, no '.', no empty value).
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(challengeId)) {
+    throw badRequest("X-Step-Up-Challenge is not a valid challenge id");
+  }
   return { challengeId, operation, target };
 }
 
@@ -245,13 +251,25 @@ const releaseBody = z.object({
   announceBody: nonEmpty(600).optional(),
 });
 
-async function getReleaseHandler(ctx: Ctx) {
+async function publicReleaseHandler(ctx: Ctx) {
   return getRelease(ctx.deps.store, ctx.params["platform"]!);
+}
+
+async function adminReleaseHandler(ctx: Ctx) {
+  // Matches the OpenAPI ReleaseRecord contract (platform, updatedBy,
+  // timestamps): the dashboard needs the full record, the app must not see it.
+  return getReleaseRecord(ctx.deps.store, ctx.params["platform"]!);
 }
 
 async function updateReleaseHandler(ctx: Ctx) {
   const platform = ctx.params["platform"]!;
   const body = parse(releaseBody, ctx.body);
+  // Publishing requires release.write; broadcasting the announcement is a
+  // separate permission (notifications.send). Check before mutating so a
+  // denied announce never leaves a half-applied update.
+  if (body.announce && !roleHasPermission(ctx.membership.roleTemplate, "notifications.send")) {
+    throw forbiddenPermission("announce requires notifications.send");
+  }
   const release = await updateRelease(
     ctx.deps.store,
     ctx.identity,
@@ -410,15 +428,36 @@ async function myFeedbackDetailHandler(ctx: Ctx) {
   );
 }
 
-async function adminFeedbackListHandler(ctx: Ctx) {
-  return listAdminFeedback(
-    ctx.deps.store,
-    parse(adminPageQuery, queryOf(ctx)),
+function canReadInternalNotes(ctx: Ctx): boolean {
+  return roleHasPermission(
+    ctx.membership.roleTemplate,
+    "feedback.internal_note.read",
   );
 }
 
+/// Internal notes are a separate permission from reading a report: an
+/// auditor may triage-read feedback but must never see the team's notes.
+function withoutInternalNotes<T extends { internalNotes: unknown[] }>(
+  ctx: Ctx,
+  record: T,
+): T {
+  if (canReadInternalNotes(ctx)) return record;
+  return { ...record, internalNotes: [] };
+}
+
+async function adminFeedbackListHandler(ctx: Ctx) {
+  const rows = await listAdminFeedback(
+    ctx.deps.store,
+    parse(adminPageQuery, queryOf(ctx)),
+  );
+  return rows.map((row) => withoutInternalNotes(ctx, row));
+}
+
 async function adminFeedbackDetailHandler(ctx: Ctx) {
-  return getAdminFeedback(ctx.deps.store, ctx.params["feedbackId"]!);
+  return withoutInternalNotes(
+    ctx,
+    await getAdminFeedback(ctx.deps.store, ctx.params["feedbackId"]!),
+  );
 }
 
 async function adminFeedbackPatchHandler(ctx: Ctx) {
@@ -456,7 +495,9 @@ async function adminFeedbackPatchHandler(ctx: Ctx) {
       feedbackId: updated.feedbackId,
     });
   }
-  return updated;
+  // The patch response carries the whole record: keep the same note gate as
+  // list/detail (a role may change status without reading team notes).
+  return withoutInternalNotes(ctx, updated);
 }
 
 async function dashboardStatsHandler(ctx: Ctx) {
@@ -560,6 +601,31 @@ async function overviewHandler(ctx: Ctx) {
   };
 }
 
+// ── Remote Config: live app feature flags (no release needed) ──────────
+
+const configUpdateBody = z.object({
+  // Bounded in the service: key charset/length, value length, per-key type
+  // (booleans exactly "true"/"false", min version a non-negative integer).
+  parameters: z.record(z.string(), z.string()),
+});
+
+async function getConfigHandler(ctx: Ctx) {
+  if (!ctx.deps.remoteConfig) throw serviceUnavailable("Remote Config is not configured");
+  return readRemoteConfig(ctx.deps.remoteConfig);
+}
+
+async function updateConfigHandler(ctx: Ctx) {
+  if (!ctx.deps.remoteConfig) throw serviceUnavailable("Remote Config is not configured");
+  const body = parse(configUpdateBody, ctx.body);
+  return updateRemoteConfig(
+    ctx.deps.remoteConfig,
+    ctx.deps.store,
+    ctx.identity,
+    body.parameters,
+    ctx.requestId,
+  );
+}
+
 async function submitFeedbackHandler(ctx: Ctx) {
   const h = ctx.headers["idempotency-key"];
   const key = Array.isArray(h) ? h[0] : h;
@@ -586,7 +652,16 @@ async function submitFeedbackHandler(ctx: Ctx) {
       await notifyFeedbackTelegram(cfg, record, attachments);
     },
   });
-  await auditFeedback(ctx.deps.store, ctx.identity, result.feedbackId, ctx.requestId);
+  // A replayed idempotent request did not change anything: it must not add a
+  // second audit entry for the same submission.
+  if (result.status !== "replayed") {
+    await auditFeedback(
+      ctx.deps.store,
+      ctx.identity,
+      result.feedbackId,
+      ctx.requestId,
+    );
+  }
   return respondWith(202, result);
 }
 
@@ -606,7 +681,7 @@ export function buildRoutes(): Route[] {
     { method: "POST", pattern: "/admin/devices", policy: "active_admin", handler: registerDeviceHandler },
     { method: "PATCH", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: refreshDeviceHandler },
     { method: "DELETE", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: removeDeviceHandler },
-    { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: getReleaseHandler },
+    { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: adminReleaseHandler },
     { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
@@ -614,6 +689,8 @@ export function buildRoutes(): Route[] {
     // Static dashboard (public/admin.html) via developer Bearer session.
     { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read", handler: dashboardStatsHandler },
     { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read", handler: overviewHandler },
+    { method: "GET", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.read", handler: getConfigHandler },
+    { method: "PUT", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.update", handler: updateConfigHandler },
     { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackListHandler },
     { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackDetailHandler },
     { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status", handler: adminFeedbackPatchHandler },
@@ -645,7 +722,7 @@ export function buildFeedbackRoutes(): Route[] {
     { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
-    { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: getReleaseHandler },
+    { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: publicReleaseHandler },
     { method: "GET", pattern: "/admin-panel/public-config", policy: "public", handler: publicConfigHandler },
     // Notification center + FCM device registration (same verified session
     // as feedback; anonymous accounts are first-class users here).

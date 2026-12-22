@@ -9,6 +9,7 @@ import type { InvitationCrypto } from "../services/invitationService.js";
 import type { EmailProvider } from "../services/emailProvider.js";
 import type { AdminActions } from "../services/adminActions.js";
 import type { PushSender } from "../services/pushService.js";
+import type { RemoteConfigClient } from "../services/remoteConfigService.js";
 import { resolveRequestId } from "../lib/context.js";
 import { badRequest, forbiddenAppCheck, toErrorResponse } from "../lib/errors.js";
 import { createLogger } from "../lib/logger.js";
@@ -25,6 +26,8 @@ export interface Deps {
   adminActions: AdminActions;
   /** Optional so unit tests can run without Firebase messaging. */
   pushSender?: PushSender;
+  /** Optional Remote Config transport; dashboard config routes 503 without it. */
+  remoteConfig?: RemoteConfigClient;
   /** Optional App Check verifier; mode defaults to config ("monitor"). */
   appCheckVerifier?: AppCheckVerifier;
   appCheckMode?: AppCheckMode;
@@ -109,10 +112,19 @@ export function createRouter(routes: Route[], deps: Deps) {
       const params = match(route.pattern, path) ?? {};
       // Path params are interpolated into Firestore document paths by the
       // services. Reject exactly what Firestore rejects as a document id
-      // ('/' segments, '.' and '..') after decoding, so a client can never
-      // steer a read/write to an unintended path.
+      // ('/' segments, '.' and '..') after decoding, empty values (which make
+      // db.doc('collection/') throw a 500), oversized ids (Firestore counts
+      // UTF-8 bytes, not characters) and anything outside the id charset our
+      // ids use. A client can never steer a read/write to another path.
       for (const [name, value] of Object.entries(params)) {
-        if (value.includes("/") || value === "." || value === ".." || value.length > 1500) {
+        if (
+          value.length === 0 ||
+          value.includes("/") ||
+          value === "." ||
+          value === ".." ||
+          Buffer.byteLength(value, "utf8") > 1500 ||
+          !/^[A-Za-z0-9_-]+$/.test(value)
+        ) {
           throw badRequest(`Invalid path parameter: ${name}`);
         }
       }
@@ -126,10 +138,15 @@ export function createRouter(routes: Route[], deps: Deps) {
       // rejects missing/invalid tokens; dashboard_token routes are exempt
       // (they authenticate with the shared secret, not a Firebase session).
       const appCheckMode = deps.appCheckMode ?? deps.config.APPCHECK_MODE ?? "monitor";
-      if (deps.appCheckVerifier && appCheckMode !== "off" && route.policy !== "dashboard_token") {
+      if (appCheckMode !== "off" && route.policy !== "dashboard_token") {
         const acHeader = req.headers["x-firebase-appcheck"];
         const acToken = Array.isArray(acHeader) ? acHeader[0] : acHeader;
-        const acOk = acToken ? await deps.appCheckVerifier.verify(acToken) : false;
+        // A security control must fail closed: in enforce mode a missing
+        // verifier is a configuration error, never a silent bypass.
+        const acOk =
+          deps.appCheckVerifier && acToken
+            ? await deps.appCheckVerifier.verify(acToken)
+            : false;
         if (!acOk) {
           if (appCheckMode === "enforce") throw forbiddenAppCheck();
           logger.warn("appcheck_invalid_or_missing", { requestId, policy: route.policy });

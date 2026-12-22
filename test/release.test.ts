@@ -101,4 +101,66 @@ describe("release endpoints", () => {
     });
     expect(res.statusCode).toBe(400);
   });
+
+  it("admin GET returns the full stored record (OpenAPI ReleaseRecord)", async () => {
+    const deps = await adminDeps();
+    const handler = makeAppHandler(deps);
+    await call(handler, { method: "PUT", url: "/admin/releases/android", headers: authHeaders("t"), body });
+    const got = await call(handler, { method: "GET", url: "/admin/releases/android", headers: authHeaders("t") });
+    expect(got.statusCode).toBe(200);
+    const rec = got.body as {
+      platform: string;
+      updatedBy: string;
+      publishedAt: string;
+      latestVersionCode: number;
+    };
+    expect(rec.platform).toBe("android");
+    expect(rec.updatedBy).toBe("admin-1");
+    expect(rec.latestVersionCode).toBe(2);
+    expect(rec.publishedAt).toBeTruthy();
+    // The public endpoint must not leak the admin identity fields.
+    const pub = await call(handler, { method: "GET", url: "/releases/android", headers: { "x-firebase-appcheck": "ac" } });
+    expect(pub.body as Record<string, unknown>).not.toHaveProperty("updatedBy");
+    expect(pub.body as Record<string, unknown>).not.toHaveProperty("platform");
+  });
+
+  it("announce additionally requires notifications.send and mutates nothing when denied", async () => {
+    // technical_admin has release.write but not notifications.send.
+    const deps = await adminDeps("technical_admin");
+    const handler = makeAppHandler(deps);
+    const denied = await call(handler, {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, announce: true },
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(await deps.store.get("app_releases/android")).toBeNull();
+    expect(deps.store.rows("notifications")).toHaveLength(0);
+
+    // Without announce the same role may publish.
+    const ok = await call(handler, {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body,
+    });
+    expect(ok.statusCode).toBe(200);
+  });
+
+  it("owner announce publishes the release and broadcasts a notification", async () => {
+    const deps = await adminDeps("owner");
+    const handler = makeAppHandler(deps);
+    const res = await call(handler, {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, announce: true, announceTitle: "تحديث مهم", announceBody: "الإصدار الجديد متوفر" },
+    });
+    expect(res.statusCode).toBe(200);
+    const notifications = deps.store.rows("notifications") as Array<{ title: string; kind: string }>;
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]!.title).toBe("تحديث مهم");
+    expect(notifications[0]!.kind).toBe("release");
+  });
 });

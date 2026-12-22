@@ -1,8 +1,9 @@
 # AL-FURKAN backend
 
 TypeScript/Node serverless API for the AL-FURKAN app and admin team: feedback
-and developer chat, the notification inbox, FCM device registration and push
-delivery, releases, invitations, memberships and the admin dashboard.
+and developer replies, the notification inbox, FCM device registration and push
+delivery, releases, Remote Config feature flags, invitations, memberships and
+the admin dashboard.
 
 No web framework: a tiny router over Vercel's `(req, res)` interface, with
 Firebase Admin as the only backend runtime dependency.
@@ -10,7 +11,7 @@ Firebase Admin as the only backend runtime dependency.
 - API base: `https://alfurkan-backend.vercel.app/api/v1`
 - Spec: [`openapi.yaml`](openapi.yaml)
 - Deployment: [`DEPLOY_VERCEL_AR.md`](DEPLOY_VERCEL_AR.md)
-- Dashboard: [`public/admin.html`](public/admin.html)
+- Dashboard: [`public/admin.html`](public/admin.html) + [`public/admin.js`](public/admin.js)
 
 ## Stack
 
@@ -35,13 +36,16 @@ src/
   routes/           router (auth -> authorize -> handler) and the route table
   services/         auth, membership, MFA, step-up, invitations, devices,
                     feedback, notifications, push, idempotency, rate limit,
-                    outbox, audit, releases, telegram
+                    outbox, audit, releases, remote config, telegram
   domain/           roles/permissions and membership types
-  firebase/         Admin SDK adapters (token verifier, Auth, Firestore, FCM)
+  firebase/         Admin SDK adapters (token verifier, Auth, Firestore, FCM,
+                    Remote Config)
   config/env.ts     zod-validated environment
   http/             request path, responses, types
   lib/              errors, crypto, validation, logging, request context
-public/admin.html   token-gated admin dashboard
+public/admin.html   admin dashboard markup + styles
+public/admin.js     admin dashboard logic (tabs: overview, feedback,
+                    notifications, updates, app features)
 test/               unit + contract tests (vitest), emulator integration tests
 ```
 
@@ -111,10 +115,27 @@ All routes are under `/api/v1`. Highlights:
 - **Admin (role + permission)**: feedback review/replies, releases, devices,
   admins, invitations, MFA/step-up, session revocation,
   `POST /admin/notifications/send`.
-- **Dashboard token**: `/admin-panel/*` for the static admin page.
+- **Dashboard session (real Bearer, `dashboard_token` policy)**: `/admin-panel/*`
+  for the static admin page: stats, overview, feedback, notifications and
+  `GET`/`PUT /admin-panel/config` (`config.read` / `config.update`).
 
 Authorization is always server-side: role templates map to permissions in
 `src/domain/roles.ts`; clients never send permissions.
+
+### Admin permission matrix (dashboard-relevant)
+
+| Operation | Route | Permission | Owner | Technical admin | Support | Content reviewer | Auditor |
+|---|---|---|---|---|---|---|---|
+| Read feature flags | `GET /admin-panel/config` | `config.read` | ✓ | ✓ | — | — | ✓ |
+| Change feature flags | `PUT /admin-panel/config` | `config.update` | ✓ | ✓ | — | — | — |
+| Read release | `GET /admin/releases/{platform}` | `release.read` | ✓ | ✓ | — | — | ✓ |
+| Publish release | `PUT /admin/releases/{platform}` | `release.write` | ✓ | ✓ | — | — | — |
+| Announce a release | same PUT with `announce: true` | `release.write` + `notifications.send` | ✓ | — | — | —* | — |
+| Send notification | `POST /admin/notifications/send`, `POST /admin-panel/notifications/send` | `notifications.send` | ✓ | — | — | ✓ | — |
+
+\* A content reviewer holds `notifications.send` but not `release.write`, so
+they cannot announce a release; a technical admin holds `release.write` but
+not `notifications.send`, so they publish without the announcement.
 
 ## Security model
 
@@ -149,9 +170,28 @@ Flow:
 Push failures never fail the API request. Permanently invalid tokens are
 deleted from `user_devices`.
 
+## Remote Config (live feature flags)
+
+`GET`/`PUT /admin-panel/config` manage the same Remote Config template the app
+reads: `update_check_enabled`, `feedback_enabled`, `liquid_glass_enabled`,
+`min_supported_version_code`, plus any extra key through the dashboard's
+generic editor. Changes take effect without an app release (the app picks them
+up on its next fetch).
+
+- Validation is strict per key: booleans accept exactly `true`/`false`, the
+  minimum supported version code is a non-negative integer, keys are
+  `[A-Za-z][A-Za-z0-9_]*` and values are non-empty (max 2000 characters).
+- A multi-key update is all-or-nothing: every value is validated first, then a
+  single template publish applies them. A concurrent publish is retried once
+  against the fresh template (ETag); it is never force-overwritten.
+- Every effective change is audited in `admin_activity_logs` (`config.update`,
+  one entry per key; unknown keys are recorded without their value).
+- The runtime service account needs Remote Config admin access
+  (`roles/firebaseremoteconfig.admin`) unless it already has an owner-level role.
+
 ## Troubleshooting
 
-- **Inbox/chat returns HTTP 500 with a valid token**: Firestore queries that
+- **Inbox returns HTTP 500 with a valid token**: Firestore queries that
   combine `where` + `orderBy` need composite indexes. `listMyNotifications`
   and `listMyFeedback` no longer depend on them (they sort in memory). Admin
   list queries still do: deploy `firestore.indexes.json` with
@@ -167,9 +207,9 @@ deleted from `user_devices`.
   `admin_step_up_challenges/*` carry `expireAt` (a real Timestamp) for
   Firestore TTL policies on those three collection groups. Notifications
   honour an optional `expiresInDays`. Retention for `feedback`,
-  `notification_reads`, `user_devices` and `admin_activity_logs` is a product/
-  legal decision and is not enforced by code yet; enable TTL policies only
-  after that decision.
+  `notification_reads`, `user_devices` and `admin_activity_logs` is defined in
+  [`DATA_RETENTION.md`](DATA_RETENTION.md); enable TTL policies only after
+  that policy is approved.
 - **Observability:** every request emits one structured `request` log
   (requestId, method, path, route, status, durationMs, uid) plus
   `request_failed`/`request_rejected` for errors. Forward them with a Vercel
@@ -188,7 +228,8 @@ npm test
 npm run test:emulator   # needs the Firebase emulator suite
 ```
 
-153 tests cover auth, routing/security, feedback lifecycle and storage,
-notifications, devices, invitations, MFA, step-up, releases, rate limiting,
-outbox, cron and the dashboard. Emulator suites cover real Firestore behavior
-and TTL cleanup.
+178 tests cover auth, routing/security, feedback lifecycle and storage,
+notifications, devices, invitations, MFA, step-up, releases, Remote Config
+(read/update validation, permissions, audit), rate limiting, outbox, cron and
+the dashboard (API contract + static UI contract). Emulator suites cover real
+Firestore behavior and TTL cleanup.

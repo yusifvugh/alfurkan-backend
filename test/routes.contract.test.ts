@@ -43,6 +43,8 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   // Static dashboard (public/admin.html) via developer Bearer session.
   { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read" },
   { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read" },
+  { method: "GET", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.read" },
+  { method: "PUT", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.update" },
   { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read" },
   { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read" },
   { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status" },
@@ -96,6 +98,14 @@ describe("router contract consistency", () => {
     const sends = routes.filter((r) => r.pattern.endsWith("/notifications/send"));
     expect(sends.length).toBe(2);
     for (const r of sends) expect(r.permission).toBe("notifications.send");
+  });
+
+  it("separates Remote Config read from update", () => {
+    const get = routes.find((r) => r.method === "GET" && r.pattern === "/admin-panel/config");
+    const put = routes.find((r) => r.method === "PUT" && r.pattern === "/admin-panel/config");
+    expect(get?.permission).toBe("config.read");
+    expect(put?.permission).toBe("config.update");
+    for (const r of [get, put]) expect(r?.policy).toBe("dashboard_token");
   });
 
   it("keeps admin routes under /admin/** and the public feedback route at /feedback", () => {

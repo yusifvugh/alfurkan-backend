@@ -3,12 +3,15 @@ import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
 import { getAppCheck } from "firebase-admin/app-check";
+import { getRemoteConfig } from "firebase-admin/remote-config";
+import type { RemoteConfigTemplate } from "firebase-admin/remote-config";
 import type { AppConfig } from "../config/env.js";
 import type { TokenVerifier, VerifiedToken } from "../services/authService.js";
 import type { AdminUserReader } from "../services/mfaService.js";
 import type { AdminActions, GenerateEmailLinkOptions } from "../services/adminActions.js";
 import type { PushSender } from "../services/pushService.js";
 import type { AppCheckVerifier } from "../services/authService.js";
+import type { RemoteConfigClient } from "../services/remoteConfigService.js";
 
 let app: App | null = null;
 
@@ -103,7 +106,6 @@ export function makeFirestore(config: AppConfig) {
 const INVALID_TOKEN_CODES = new Set([
   "messaging/registration-token-not-registered",
   "messaging/invalid-registration-token",
-  "messaging/invalid-argument",
 ]);
 
 /**
@@ -178,6 +180,53 @@ export function makeAdminActions(config: AppConfig): AdminActions {
         handleCodeInApp: opts.handleCodeInApp,
         ...(opts.linkDomain ? { linkDomain: opts.linkDomain } : {}),
       });
+    },
+  };
+}
+
+/** Default (unconditional) values of a Remote Config template. */
+function templateDefaults(template: RemoteConfigTemplate): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, parameter] of Object.entries(template.parameters)) {
+    const value = parameter.defaultValue;
+    if (value && "value" in value && typeof value.value === "string") {
+      out[key] = value.value;
+    }
+  }
+  return out;
+}
+
+/**
+ * Real Remote Config transport (Admin SDK).
+ *
+ * Publishing is a read-modify-write of the whole template guarded by its ETag,
+ * so two concurrent admins cannot silently clobber each other: the loser gets
+ * an ETag error and we retry once against the fresh template (the updates are
+ * absolute values, so re-applying them is idempotent).
+ */
+export function makeRemoteConfigClient(config: AppConfig): RemoteConfigClient {
+  const rc = getRemoteConfig(getFirebaseApp(config));
+  return {
+    async getParameters(): Promise<Record<string, string>> {
+      return templateDefaults(await rc.getTemplate());
+    },
+    async publishParameters(updates: Record<string, string>): Promise<Record<string, string>> {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const template = await rc.getTemplate();
+        for (const [key, value] of Object.entries(updates)) {
+          template.parameters[key] = {
+            ...(template.parameters[key] ?? {}),
+            defaultValue: { value },
+          };
+        }
+        try {
+          return templateDefaults(await rc.publishTemplate(template));
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw lastError;
     },
   };
 }

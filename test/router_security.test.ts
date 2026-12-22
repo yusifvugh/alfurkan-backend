@@ -61,6 +61,41 @@ describe("request plumbing", () => {
     });
     expect(res.statusCode).toBe(404);
   });
+
+  it("rejects an empty path parameter instead of reaching Firestore", async () => {
+    const deps = depsForUser();
+    await deps.store.set("admin_memberships/user-1", {
+      uid: "user-1",
+      status: "active",
+      roleTemplate: "owner",
+      createdAt: "",
+      updatedAt: "",
+    });
+    const res = await call(makeAppHandler(deps), {
+      method: "GET",
+      url: "/admin/feedback/",
+      headers: authHeaders("tok"),
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("rejects a deviceId that would steer a Firestore path", async () => {
+    const deps = depsForUser();
+    await deps.store.set("admin_memberships/user-1", {
+      uid: "user-1",
+      status: "active",
+      roleTemplate: "owner",
+      createdAt: "",
+      updatedAt: "",
+    });
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/devices",
+      headers: authHeaders("tok"),
+      body: { deviceId: "../app_releases/android", fcmToken: "x".repeat(20) },
+    });
+    expect(res.statusCode).toBe(400);
+  });
 });
 
 describe("App Check enforcement", () => {

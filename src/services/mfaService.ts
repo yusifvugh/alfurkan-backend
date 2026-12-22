@@ -4,7 +4,6 @@ import { roleRequiresTotp } from "../domain/roles.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
 import { membershipPath } from "./membershipService.js";
-import { writeAudit } from "./auditService.js";
 
 export interface AdminUserReader {
   get(uid: string): Promise<{ enrolledFactors: Array<{ factorId: string }> } | null>;
