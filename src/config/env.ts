@@ -31,10 +31,19 @@ const schema = z
     // public: bound them per client IP. Events are cheap telemetry, not a
     // product quota.
     RATE_LIMIT_RELEASE_EVENTS_PER_HOUR: int(120),
+    // Chat with the developer: per-account and per-IP windows, plus a daily
+    // ceiling so a single device cannot flood the console overnight.
+    RATE_LIMIT_THREAD_PER_HOUR: int(20),
+    RATE_LIMIT_THREAD_PER_DAY: int(100),
+    RATE_LIMIT_THREAD_IP_PER_HOUR: int(40),
     // Salt for SHA-256 of the client install id (release events). Empty = no
     // device hash is stored (the raw id is never stored either); set it to
     // enable per-device dedupe. Never commit a real salt.
     RELEASE_EVENT_SALT: z.string().default(""),
+    // Comma-separated hosts allowed to serve APK files whose URL does not end
+    // in ".apk" (a CDN that hands out signed links, for example). Empty means
+    // only URLs whose path ends in ".apk" are accepted.
+    RELEASE_APK_HOSTS: z.string().default(""),
     CRON_SECRET: z.string().default(""),
     EMAIL_PROVIDER: z.enum(["noop", "resend"]).default("noop"),
     RESEND_API_KEY: z.string().optional(),

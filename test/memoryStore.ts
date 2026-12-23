@@ -28,8 +28,11 @@ export function makeMemoryStore(): MemoryStore {
       for (const { path, data: value } of entries) data.set(path, value);
     },
     async query(collection, opts): Promise<unknown[]> {
+      // Direct children only, like Firestore: a nested document such as
+      // threads/{uid}/messages/{id} must not appear in a query on "threads".
+      const prefix = `${collection}/`;
       let rows = [...data.entries()]
-        .filter(([k]) => k.startsWith(`${collection}/`))
+        .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes("/"))
         .map(([, v]) => v as Record<string, unknown>);
       for (const [f, op, val] of opts?.where ?? []) {
         rows = rows.filter((r) => {

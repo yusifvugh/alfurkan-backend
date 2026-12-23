@@ -47,6 +47,34 @@ export interface ReleasePublic {
 
 const releasePath = (platform: string) => `app_releases/${platform}`;
 
+/**
+ * An APK URL is what every installed app is sent to. A bare `z.string().url()`
+ * accepted anything, which is how a link to google.com reached production.
+ * Require https, and require either an ".apk" path or an explicitly allowed
+ * host (RELEASE_APK_HOSTS) for CDNs that serve signed links without one.
+ */
+export function assertApkUrl(raw: string, allowedHosts: string[] = []): string {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    throw badRequest("apkUrl must be an absolute URL");
+  }
+  if (url.protocol !== "https:") throw badRequest("apkUrl must use https");
+  const host = url.hostname.toLowerCase();
+  const hostAllowed = allowedHosts
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean)
+    .includes(host);
+  if (!hostAllowed && !/\.apk$/i.test(url.pathname)) {
+    throw badRequest(
+      "apkUrl must point at an .apk file, or its host must be listed in RELEASE_APK_HOSTS",
+      { host },
+    );
+  }
+  return raw;
+}
+
 export function toPublicRelease(r: ReleaseRecord): ReleasePublic {
   return {
     latestVersionCode: r.latestVersionCode,
@@ -89,8 +117,10 @@ export async function updateRelease(
   platform: string,
   input: ReleaseInput,
   requestId: string,
+  allowedApkHosts: string[] = [],
 ): Promise<ReleasePublic> {
   if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  assertApkUrl(input.apkUrl, allowedApkHosts);
   if (input.latestVersionCode < 1) throw badRequest("latestVersionCode must be >= 1");
   if (input.minSupportedVersionCode < 0) {
     throw badRequest("minSupportedVersionCode must be >= 0");
@@ -163,6 +193,44 @@ export async function withdrawRelease(
     changeSummary: `force ${existing.force ? "true" : "false"} -> false; min ${existing.minSupportedVersionCode} -> 0`,
   });
   return rec;
+}
+
+/**
+ * Removes the release from the public endpoint entirely.
+ *
+ * `withdrawRelease` only relaxes the forcing constraints and deliberately
+ * leaves the record in place, so it never stops an update prompt: the app kept
+ * reading the same version and the same apkUrl. Unpublishing deletes the
+ * record in a transaction (the audit log keeps the history), and the public
+ * route answers 404 for "no release", which the app already treats as
+ * "no update".
+ */
+export async function unpublishRelease(
+  store: Store,
+  identity: Identity,
+  platform: string,
+  requestId: string,
+): Promise<{ platform: ReleasePlatform; previousVersionName: string; previousVersionCode: number }> {
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  const previous = await store.runTransaction(async (tx) => {
+    const current = await tx.get<ReleaseRecord>(releasePath(platform));
+    if (!current) throw notFound("No release to unpublish");
+    tx.delete(releasePath(platform));
+    return current;
+  });
+  await writeAudit(store, {
+    actorUid: identity.uid,
+    action: "release.unpublish",
+    targetType: "release",
+    targetId: platform,
+    requestId,
+    changeSummary: `v${previous.latestVersionName} (${previous.latestVersionCode}) removed from the public endpoint`,
+  });
+  return {
+    platform,
+    previousVersionName: previous.latestVersionName,
+    previousVersionCode: previous.latestVersionCode,
+  };
 }
 
 export interface ReleaseHistory {

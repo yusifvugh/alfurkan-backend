@@ -1,9 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 
-// Static contract for the admin dashboard: the HTML ids the script reaches
-// for must exist, every control-panel section must be present, and the page
-// must talk to the real API routes (no dead endpoints after a refactor).
+// Static contract for the admin dashboard: the page shell the script reaches
+// for must exist (or be built by the script), every console section must be
+// present with the overview first, and the page must talk to the real API
+// routes, so a refactor cannot leave the dashboard pointing at dead endpoints.
 const html = readFileSync("public/admin.html", "utf8");
 const js = readFileSync("public/admin.js", "utf8");
 
@@ -12,90 +13,101 @@ describe("admin dashboard UI contract", () => {
     expect(() => new Function(js)).not.toThrow();
   });
 
-  it("only references element ids that exist in admin.html", () => {
+  it("only reaches element ids that the page has or the script builds", () => {
     const ids = [...js.matchAll(/\$\("([A-Za-z0-9_-]+)"\)/g)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(20);
-    const missing = [...new Set(ids)].filter((id) => !html.includes(`id="${id}"`));
+    const missing = [...new Set(ids)].filter(
+      (id) => !html.includes(`id="${id}"`) && !js.includes(`id: "${id}"`) && !js.includes(`id="${id}"`),
+    );
     expect(missing).toEqual([]);
   });
 
-  it("has the full control-panel sections, overview first", () => {
-    for (const label of ["نظرة عامة", "البلاغات", "الإشعارات", "التحديثات", "ميزات التطبيق"]) {
-      expect(html).toContain(label);
+  it("keeps one section per console area, overview first", () => {
+    const labels = ["نظرة عامة", "البلاغات", "المحادثات", "الإصدارات", "الإشعارات", "ميزات التطبيق", "الفريق والأجهزة"];
+    const positions = labels.map((label) => js.indexOf(label));
+    for (const [i, pos] of positions.entries()) expect(pos, labels[i]).toBeGreaterThan(-1);
+    for (let i = 1; i < positions.length; i++) expect(positions[i - 1]!).toBeLessThan(positions[i]!);
+    for (const screen of ["overview", "feedback", "chats", "releases", "notifications", "config", "team"]) {
+      expect(html, screen).toContain(`id="s-${screen}"`);
     }
-    expect(html.indexOf("نظرة عامة")).toBeLessThan(html.indexOf("البلاغات"));
-    expect(html).toContain("تأثير فوري بدون إصدار");
   });
 
   it("wires every section to the real admin endpoints", () => {
     for (const endpoint of [
-      "/admin-panel/stats",
+      "/admin/me",
       "/admin-panel/overview",
-      "/admin-panel/config",
-      "/admin-panel/notifications/send",
-      "/admin-panel/notifications",
-      "/admin-panel/releases/android/stats",
-      "/admin-panel/releases/android/history",
+      "/admin/feedback",
+      "/admin/feedback/",
+      "/admin/threads",
+      "/admin/threads/stats",
+      "/admin/threads/",
       "/admin/releases/android",
       "/admin/releases/android/withdraw",
-      "/admin/me",
+      "/admin/releases/android/unpublish",
+      "/admin-panel/releases/android/stats",
+      "/admin-panel/releases/android/history",
+      "/admin-panel/notifications",
+      "/admin/notifications/send",
+      "/admin-panel/config",
+      "/admin/admins",
+      "/admin/devices",
+      "/admin/invitations",
     ]) {
       expect(js, endpoint).toContain(endpoint);
     }
   });
 
-  it("makes forced vs optional, min version, APK/store URL and announce explicit", () => {
-    for (const id of ["relModeForced", "relModeOptional", "relMin", "relApk", "relStore", "relAnnounce"]) {
-      expect(html, id).toContain(`id="${id}"`);
+  it("keeps the release form explicit about APK url, min version and force", () => {
+    for (const label of ["رابط الـAPK", "أدنى إصدار مدعوم", "تحديث إجباري", "اسم الإصدار", "كود الإصدار"]) {
+      expect(js, label).toContain(label);
     }
-  });
-
-  it("previews and confirms notifications before sending", () => {
-    expect(html).toContain('id="annPreview"');
-    expect(js).toContain("function previewCard");
+    // Publishing is guarded by a confirmation, never one click.
     expect(js).toContain("function confirmAction");
+    expect(js).toContain("نشر");
   });
 
-  it("configures the known feature flags and a generic editor", () => {
-    for (const id of ["cfgUpdateCheck", "cfgFeedback", "cfgLiquidGlass", "cfgMinVersion", "cfgGenericKey", "cfgGenericValue"]) {
-      expect(html, id).toContain(`id="${id}"`);
+  it("confirms destructive release actions and explains the withdraw", () => {
+    expect(js).toContain("سحب");
+    expect(js).toContain("إيقاف الإجبار");
+    expect(js).toContain("withdraw");
+    expect(js).toContain("unpublish");
+  });
+
+  it("previews and confirms a notification before sending it", () => {
+    expect(js).toContain("function confirmAction");
+    expect(js).toContain("/admin/notifications/send");
+    for (const label of ["العنوان", "النص", "الوجهة", "ينتهي بعد"]) {
+      expect(js, label).toContain(label);
     }
   });
 
-  it("no longer offers the developer chat destination", () => {
-    expect(html).not.toContain('value="chat"');
-    expect(js).not.toMatch(/\bchat\b/);
+  it("edits feature flags from the live Remote Config view", () => {
+    expect(js).toContain("parameters");
+    expect(js).toContain("Remote Config");
+    expect(js).toContain('method: "PUT"');
+  });
+
+  it("shows the developer chat as text-only threads", () => {
+    expect(js).toContain("/admin/threads");
+    expect(js).toContain("messages");
+    // No composer that would let the console attach media: the API is text only.
+    expect(js).not.toContain("type: \"file\"");
+    expect(js).not.toContain("FormData");
   });
 
   it("is Arabic-first RTL with a light/dark theme toggle", () => {
     expect(html).toContain('lang="ar"');
     expect(html).toContain('dir="rtl"');
-    expect(html).toContain('html[data-theme="dark"]');
-    expect(html).toContain('id="themeToggle"');
-    expect(js).toContain("prefers-color-scheme");
+    expect(html).toContain('html[data-theme="light"]');
+    expect(html).toContain('id="themeBtn"');
     expect(js).toContain("alfurkan_theme");
   });
 
-  it("has the update lifecycle card: stats, edit form, withdraw and history", () => {
-    for (const id of ["relStats", "relStatsState", "relBadges", "relWithdrawBtn", "relHistory", "relHistoryState"]) {
-      expect(html, id).toContain(`id="${id}"`);
-    }
-    // The withdraw confirmation must explain the resume re-check.
-    expect(js).toContain("resume");
-    expect(js).toContain("سحب التحديث");
-    // Counts model labels shown next to the numbers.
-    for (const label of ["عُرض", "نقر", "تجاهل", "ثبّت", "نقر/عرض"]) {
-      expect(js, label).toContain(label);
-    }
-  });
-
-  it("renders a notification-center list whose rows open a phone-frame preview", () => {
-    for (const id of ["notifList", "notifListState", "notifRefreshBtn", "notifModal", "notifModalClose", "notifPhoneTitle", "notifPhoneBody", "notifPhoneAction", "notifPhoneRoute", "notifModalMeta"]) {
-      expect(html, id).toContain(`id="${id}"`);
-    }
-    expect(html).toContain('class="phone"');
-    expect(js).toContain("function openNotificationPreview");
-    expect(js).toContain("function renderNotifications");
-    expect(js).toContain("row.addEventListener(\"click\"");
+  it("keeps the signed-in shell reachable on a phone", () => {
+    expect(html).toContain('id="menuBtn"');
+    expect(html).toContain('id="scrim"');
+    expect(html).toContain("@media(max-width:900px)");
+    expect(html).toContain(".side.open");
+    expect(js).toContain("closeMenu");
   });
 });

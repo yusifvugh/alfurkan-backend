@@ -23,6 +23,8 @@ export const NOTIFICATION_KINDS = [
   "release",
   "maintenance",
   "custom",
+  // One push per developer reply in a /me/thread conversation.
+  "chat_reply",
 ] as const;
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 

@@ -426,6 +426,36 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
         '404': { $ref: '#/components/responses/NotFound' }
+  /admin/releases/{platform}/unpublish:
+    post:
+      summary: Remove a published release entirely (release.write, audited)
+      description: >
+        Deletes the release document in a transaction, so the public
+        `GET /releases/{platform}` answers 404 and every app reads "no update"
+        instead of a withdrawn one. Audited as `release.unpublish` with the
+        version that was removed. Use `/withdraw` when the release should stay
+        visible but stop forcing an update; use this when it must disappear
+        (a bad build, a wrong APK link).
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      responses:
+        '200':
+          description: The version that was removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [platform, previousVersionName, previousVersionCode]
+                properties:
+                  platform: { type: string, enum: [android] }
+                  previousVersionName: { type: string }
+                  previousVersionCode: { type: integer }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/feedback:
     get:
       summary: List feedback reports (feedback.read)
@@ -864,6 +894,211 @@ paths:
       responses:
         '200':
           description: Updated report
+  /me/thread:
+    get:
+      summary: The caller's conversation with the developer (any signed-in user)
+      description: >
+        One conversation per Firebase uid. The app and the site both sign in
+        (the site anonymously), so both read the same thread. Messages are text
+        only and the server enforces that: JSON bodies only, no attachments.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: after
+          in: query
+          description: Return messages created after this messageId (incremental poll).
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: The thread envelope; thread is null before the first message
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { allOf: [{ $ref: '#/components/schemas/ChatThread' }], nullable: true }
+                  messages: { type: array, items: { $ref: '#/components/schemas/ChatMessage' } }
+                  unread: { type: integer, description: Messages the developer wrote that this user has not read }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    delete:
+      summary: Delete the caller's conversation (204, audited as chat.delete)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204': { description: Deleted }
+  /me/thread/messages:
+    post:
+      summary: Send a text message to the developer (rate limited per account, per day and per IP)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatMessageInput' }
+      responses:
+        '200':
+          description: Stored message; `created` is false when the clientId was already used
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { $ref: '#/components/schemas/ChatThread' }
+                  message: { $ref: '#/components/schemas/ChatMessage' }
+                  created: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '415': { description: Only application/json is accepted (text only) }
+        '429': { description: Rate limit reached }
+  /me/thread/read:
+    post:
+      summary: Mark the developer's messages as read by this user
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Updated thread (null when the caller has no thread yet)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { allOf: [{ $ref: '#/components/schemas/ChatThread' }], nullable: true }
+                  unread: { type: integer }
+  /admin/threads:
+    get:
+      summary: List developer conversations, newest activity first (chat.read)
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, closed, blocked] }
+        - name: cursor
+          in: query
+          description: lastMessageAt of the last row of the previous page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Page of threads; capped is true when more rows remain
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  threads: { type: array, items: { $ref: '#/components/schemas/ChatThread' } }
+                  capped: { type: boolean }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/threads/stats:
+    get:
+      summary: Console badge counters (chat.read)
+      description: Scans the 200 most recent threads; `capped` says the numbers are a lower bound.
+      responses:
+        '200':
+          description: Waiting threads and unread messages
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatThreadStats' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/threads/{uid}:
+    get:
+      summary: One conversation with its messages (chat.read)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+        - name: after
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Thread and messages
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { $ref: '#/components/schemas/ChatThread' }
+                  messages: { type: array, items: { $ref: '#/components/schemas/ChatMessage' } }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      summary: Set the conversation status (chat.write, audited)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, closed, blocked] }
+      responses:
+        '200':
+          description: Updated thread
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ChatThread' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/threads/{uid}/messages:
+    post:
+      summary: Reply to a conversation as the developer (chat.write; one push per reply)
+      description: >
+        Stores the reply, then sends one FCM push (`kind: chat_reply`) to that
+        user's devices only. A failed push never fails the reply: the message is
+        already stored and the app polls.
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChatMessageInput' }
+      responses:
+        '200':
+          description: Stored reply; `created` is false when the clientId was already used
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { $ref: '#/components/schemas/ChatThread' }
+                  message: { $ref: '#/components/schemas/ChatMessage' }
+                  created: { type: boolean }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '415': { description: Only application/json is accepted (text only) }
+  /admin/threads/{uid}/read:
+    post:
+      summary: Mark a conversation as read by the developer (chat.read)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Updated thread
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  thread: { $ref: '#/components/schemas/ChatThread' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
 components:
   securitySchemes:
     bearerAuth:
@@ -900,6 +1135,47 @@ components:
         createdAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         read: { type: boolean }
+    ChatThread:
+      type: object
+      required: [uid, createdAt, lastMessageAt, lastFrom, lastMessagePreview, messageCount, unreadForUser, unreadForDev, status, surface]
+      properties:
+        uid: { type: string, description: Firebase uid that owns the conversation }
+        createdAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time }
+        lastFrom: { type: string, enum: [user, dev] }
+        lastMessagePreview: { type: string, maxLength: 160 }
+        messageCount: { type: integer }
+        unreadForUser: { type: integer }
+        unreadForDev: { type: integer }
+        status: { type: string, enum: [open, closed, blocked] }
+        surface: { type: string, enum: [app, web], description: Where the user last wrote from }
+        lastSeenDev: { type: string, format: date-time }
+    ChatMessage:
+      type: object
+      required: [messageId, uid, from, text, createdAt, clientId, readByUser, readByDev]
+      properties:
+        messageId: { type: string }
+        uid: { type: string }
+        from: { type: string, enum: [user, dev] }
+        text: { type: string, maxLength: 4000, description: Text only; the server rejects attachments }
+        createdAt: { type: string, format: date-time }
+        clientId: { type: string, description: Client-supplied idempotency key, echoed back }
+        readByUser: { type: boolean }
+        readByDev: { type: boolean }
+    ChatMessageInput:
+      type: object
+      required: [text, clientId]
+      properties:
+        text: { type: string, minLength: 1, maxLength: 4000 }
+        clientId: { type: string, minLength: 1, maxLength: 64, description: Idempotency key; resending the same id does not duplicate }
+        surface: { type: string, enum: [app, web], description: Ignored on the admin routes }
+    ChatThreadStats:
+      type: object
+      required: [waiting, unreadMessages, capped]
+      properties:
+        waiting: { type: integer, description: Threads with at least one unread message for the developer }
+        unreadMessages: { type: integer }
+        capped: { type: boolean, description: True when the 200-thread scan limit was hit and the numbers are a lower bound }
     FeedbackInput:
       type: object
       required: [type, message, appVersion, locale]

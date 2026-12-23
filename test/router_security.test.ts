@@ -98,6 +98,24 @@ describe("request plumbing", () => {
   });
 });
 
+
+// A published release, so a 200 from the public route proves App Check let the
+// request through rather than proving the store was empty.
+const seededRelease = {
+  platform: "android",
+  latestVersionCode: 2,
+  latestVersionName: "1.0.1",
+  minSupportedVersionCode: 0,
+  apkUrl: "https://example.com/app-release.apk",
+  storeUrl: "",
+  titleAr: "تحديث",
+  messageAr: "",
+  force: false,
+  publishedAt: "2026-01-01T00:00:00.000Z",
+  updatedBy: "admin-1",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
 describe("App Check enforcement", () => {
   const verifier = { verify: async (token: string) => token === "good" };
 
@@ -119,6 +137,7 @@ describe("App Check enforcement", () => {
 
   it("enforce: accepts a valid token", async () => {
     const deps = makeDeps({ appCheckVerifier: verifier, appCheckMode: "enforce" });
+    await deps.store.set("app_releases/android", seededRelease);
     const handler = makeAppHandler(deps);
     const res = await call(handler, {
       method: "GET",
@@ -130,6 +149,7 @@ describe("App Check enforcement", () => {
 
   it("monitor: never blocks, even with a missing token", async () => {
     const deps = makeDeps({ appCheckVerifier: verifier, appCheckMode: "monitor" });
+    await deps.store.set("app_releases/android", seededRelease);
     const handler = makeAppHandler(deps);
     const res = await call(handler, { method: "GET", url: "/releases/android" });
     expect(res.statusCode).toBe(200);
@@ -146,6 +166,7 @@ describe("App Check enforcement", () => {
       },
       appCheckMode: "off",
     });
+    await deps.store.set("app_releases/android", seededRelease);
     const handler = makeAppHandler(deps);
     const res = await call(handler, { method: "GET", url: "/releases/android" });
     expect(res.statusCode).toBe(200);

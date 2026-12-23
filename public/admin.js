@@ -1,1104 +1,951 @@
 "use strict";
-
-// AL-FURKAN admin dashboard logic. The API is the only source of truth:
-// every action goes through a real Firebase Bearer session and the server
-// enforces role + permission on each route.
+// AL-FURKAN admin console.
+//
+// The API is the only source of truth: every action goes through a real
+// Firebase Bearer session and the server enforces role + permission on each
+// route. This file renders; it never decides what is allowed.
+//
+// Security note: every piece of user content (feedback text, chat messages,
+// emails) is written with textContent through h(), never with innerHTML.
 (() => {
   const $ = (id) => document.getElementById(id);
+  const sideEl = () => document.querySelector(".side");
+  function closeMenu() {
+    const side = sideEl();
+    if (side) side.classList.remove("open");
+    const scrim = $("scrim");
+    if (scrim) scrim.classList.remove("on");
+    const btn = $("menuBtn");
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+
   const STATUS_LABELS = {
     received: "وصل حديثًا", under_review: "قيد المراجعة", investigating: "قيد التحقق",
     in_progress: "قيد التنفيذ", waiting_for_info: "بانتظار معلومة", resolved: "تم الحل",
     cannot_reproduce: "تعذر التكرار", declined: "مرفوض",
   };
+  const PRIORITY_LABELS = { critical: "حرجة", high: "عالية", medium: "متوسطة", low: "منخفضة" };
+  const PRIORITY_TONE = { critical: "bad", high: "warn", medium: "mut", low: "mut" };
   const CATEGORY_LABELS = {
     reader: "القارئ", library: "المكتبة", prayer: "الصلاة", audio: "الصوت",
     design: "التصميم", other: "أخرى", general: "عام", quran_content: "محتوى قرآني",
     performance: "الأداء", offline: "الأوفلاين", sync: "المزامنة",
   };
-  const PRIORITY_LABELS = { critical: "حرجة", high: "عالية", medium: "متوسطة", low: "منخفضة" };
   const TYPE_LABELS = { bug: "خطأ", suggestion: "اقتراح", rating: "تقييم", other: "أخرى" };
-  const SEVERITY_LABELS = { normal: "عادي", annoying: "مزعج", crash: "انهيار" };
+  const KIND_LABELS = {
+    announcement: "إعلان", reply: "رد", release: "تحديث", maintenance: "صيانة",
+    custom: "مخصص", chat_reply: "رد محادثة",
+  };
   const ROUTE_LABELS = {
     reader: "القارئ", releases: "التحديثات", prayer: "الصلاة", azkar: "الأذكار",
-    khatma: "الختمة", settings: "الإعدادات",
-  };
-  const ROUTE_ACTIONS = {
-    reader: "فتح القارئ", releases: "عرض التحديث", prayer: "مواقيت الصلاة",
-    azkar: "فتح الأذكار", khatma: "فتح الختمة", settings: "فتح الإعدادات",
-  };
-  const KIND_LABELS = {
-    announcement: "إعلان", reply: "رد", release: "تحديث", maintenance: "صيانة", custom: "مخصص",
+    khatma: "الختمة", settings: "الإعدادات", chat: "المحادثة",
   };
   const HISTORY_LABELS = {
     "release.update": "نشر/تعديل الإصدار",
     "release.announced": "إعلان تحديث",
-    "release.withdraw": "سحب التحديث",
+    "release.withdraw": "إرخاء الإجبار",
+    "release.unpublish": "سحب من النشر",
+    "chat.status": "تغيير حالة محادثة",
   };
+  const THREAD_STATUS = { open: "مفتوحة", closed: "مغلقة", blocked: "محظورة" };
+  const SURFACE = { app: "التطبيق", web: "الموقع" };
 
-  // Constant inline SVG icons (never user content): keep the UI framework-free.
-  const svg = (paths) =>
-    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
-    paths + "</svg>";
-  const ICON_BY_KIND = {
-    announcement: svg('<path d="M12 3a5 5 0 0 0-5 5v3l-2 4h14l-2-4V8a5 5 0 0 0-5-5Z"/><path d="M10 18a2 2 0 0 0 4 0"/>'),
-    reply: svg('<path d="M4 5h16v11H9l-5 4V5Z"/>'),
-    release: svg('<path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M5 17v2h14v-2"/>'),
-    maintenance: svg('<path d="M21 6a5 5 0 0 1-6 6L7 20l-3-3 8-8a5 5 0 0 1 6-6l-3 3 3 3 3-3Z"/>'),
-    custom: svg('<path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z"/>'),
-  };
+  const TABS = [
+    { id: "overview", label: "نظرة عامة", perm: "dashboard.read", group: "الرئيسية" },
+    { id: "feedback", label: "البلاغات", perm: "feedback.read", group: "الرئيسية", badge: "feedback" },
+    { id: "chats", label: "المحادثات", perm: "chat.read", group: "الرئيسية", badge: "chats" },
+    { id: "releases", label: "الإصدارات", perm: "release.read", group: "المحتوى والتواصل" },
+    { id: "notifications", label: "الإشعارات", perm: "notifications.read", group: "المحتوى والتواصل" },
+    { id: "config", label: "ميزات التطبيق", perm: "config.read", group: "النظام" },
+    { id: "team", label: "الفريق والأجهزة", perm: "admins.read", group: "النظام" },
+  ];
 
   const state = {
-    googleUser: null,
-    apiBase: localStorage.getItem("alfurkan_admin_api") || (location.origin + "/api/v1"),
-    items: [],
-    nextCursor: null,
-    selectedId: null,
-    permissions: null, // null = unknown: show everything, the server enforces
-    activeTab: "overview",
-    config: null,
+    user: null,
+    me: null,
+    perms: null,
+    tab: null,
+    apiBase: localStorage.getItem("alfurkan_api_base") || location.origin + "/api/v1",
+    feedback: { items: [], selected: null, status: "", cursor: null, more: false },
+    chats: { items: [], selected: null, messages: [], thread: null, cursor: null },
     release: null,
     notifications: [],
-    pendingConfig: {},
+    config: null,
+    badges: { feedback: null, chats: null },
   };
 
-  // ── Small helpers ────────────────────────────────────────
-  function toast(msg, isErr) {
-    const t = $("toast");
-    t.textContent = msg;
-    t.classList.toggle("err", !!isErr);
-    t.classList.remove("hidden");
-    clearTimeout(toast._h);
-    toast._h = setTimeout(() => t.classList.add("hidden"), 3200);
+  // ── tiny DOM helpers ────────────────────────────────────────────────
+  function h(tag, props, ...kids) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") node.className = v;
+      else if (k === "text") node.textContent = String(v);
+      else if (k === "html") node.innerHTML = v; // static markup only, never user data
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === "style") node.setAttribute("style", v);
+      else if (v === true) node.setAttribute(k, "");
+      else node.setAttribute(k, v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      node.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+    }
+    return node;
   }
-  function el(tag, cls, text) {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text != null) n.textContent = String(text);
-    return n;
-  }
-  function fmtDate(iso) {
+  const chip = (label, tone) => h("span", { class: "chip" + (tone ? " " + tone : ""), text: label });
+  const fmtDate = (iso) => {
     if (!iso) return "—";
     const d = new Date(iso);
-    if (isNaN(d.getTime())) return String(iso);
-    return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(d);
-  }
-  function fmtNum(n) {
-    const v = Number(n);
-    return Number.isFinite(v) ? v.toLocaleString("en-US") : "—";
-  }
-  function kvRow(dl, k, v) {
-    if (v == null || v === "") return;
-    dl.appendChild(el("dt", null, k));
-    dl.appendChild(el("dd", null, v));
+    if (Number.isNaN(d.getTime())) return "—";
+    return d.toLocaleString("ar-EG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  };
+  const fmtNum = (n) => (typeof n === "number" ? n.toLocaleString("ar-EG") : "—");
+
+  function toast(msg, isErr) {
+    const t = h("div", { class: "toast" + (isErr ? " err" : ""), text: msg });
+    document.body.append(t);
+    setTimeout(() => t.remove(), 4200);
   }
 
-  // ── Theme (light/dark, remembered; no framework) ────────
-  function applyTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    const btn = $("themeToggle");
-    if (btn) {
-      btn.textContent = theme === "dark" ? "☀" : "☾";
-      btn.setAttribute("aria-label", theme === "dark" ? "التبديل إلى المظهر الفاتح" : "التبديل إلى المظهر الداكن");
-    }
-    try { localStorage.setItem("alfurkan_theme", theme); } catch (_) {}
-  }
-  applyTheme(
-    (() => {
-      try { return localStorage.getItem("alfurkan_theme"); } catch (_) { return null; }
-    })() ||
-      (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
-  );
-  $("themeToggle").addEventListener("click", () =>
-    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"),
-  );
-
-  // ── API ─────────────────────────────────────────────────
-  async function api(path, opts = {}) {
-    const headers = {
-      "content-type": "application/json",
-      ...(opts.headers || {}),
-    };
-    if (!state.googleUser) {
-      showGate("سجّل الدخول بجوجل أولًا.");
-      throw new Error("unauthorized");
-    }
-    headers.authorization = "Bearer " + (await state.googleUser.getIdToken());
-    const res = await fetch(state.apiBase.replace(/\/$/, "") + path, {
-      ...opts,
-      headers,
+  function confirmAction(title, bodyText) {
+    return new Promise((resolve) => {
+      const close = (v) => { box.remove(); resolve(v); };
+      const box = h("div", { class: "modal" },
+        h("div", { class: "box" },
+          h("h3", { text: title }),
+          h("div", { class: "body", text: bodyText }),
+          h("div", { class: "foot" },
+            h("button", { class: "btn pri", text: "تأكيد", onClick: () => close(true) }),
+            h("button", { class: "btn ghost", text: "إلغاء", onClick: () => close(false) }))));
+      document.body.append(box);
     });
+  }
+
+  // ── API ─────────────────────────────────────────────────────────────
+  async function api(path, opts = {}) {
+    if (!state.user) throw new Error("unauthorized");
+    const headers = { "content-type": "application/json", ...(opts.headers || {}) };
+    headers.authorization = "Bearer " + (await state.user.getIdToken());
+    const res = await fetch(state.apiBase.replace(/\/$/, "") + path, { ...opts, headers });
     const text = await res.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = text; }
     if (res.status === 401) {
-      state.googleUser = null;
-      try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
-      showGate("الجلسة غير صالحة أو منتهية — سجّل الدخول من جديد.");
+      state.user = null;
+      showGate("الجلسة انتهت — سجّل الدخول من جديد.");
       throw new Error("unauthorized");
     }
-    if (res.status === 403) {
-      const msg = body && body.message && body.message !== "Forbidden" ? body.message : "ليست لديك صلاحية لهذا الإجراء.";
-      throw new Error(msg);
-    }
     if (!res.ok) {
-      const msg = (body && body.message) || ("خطأ " + res.status);
-      throw new Error(msg);
+      const msg = (body && body.message) || "خطأ " + res.status;
+      const err = new Error(res.status === 403 ? "ليست لديك صلاحية لهذا الإجراء." : msg);
+      err.status = res.status;
+      err.body = body;
+      throw err;
     }
     return body;
   }
 
-  // ── Gate ────────────────────────────────────────────────
+  // ── theme ───────────────────────────────────────────────────────────
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("alfurkan_theme", theme);
+    $("themeBtn").textContent = theme === "dark" ? "الوضع النهاري" : "الوضع الليلي";
+  }
+
+  // ── gate + auth ─────────────────────────────────────────────────────
   function showGate(msg) {
     $("app").classList.add("hidden");
     $("gate").classList.remove("hidden");
-    $("apiBaseInput").value = state.apiBase;
-    if (msg) {
-      const e = $("gateError");
-      e.textContent = msg;
-      e.classList.remove("hidden");
-    }
+    $("apiBase").value = state.apiBase;
+    const e = $("gateErr");
+    if (msg) { e.textContent = msg; e.classList.remove("hidden"); }
+    else e.classList.add("hidden");
   }
-  function showApp() {
-    $("gate").classList.add("hidden");
-    $("app").classList.remove("hidden");
+
+  async function loadPublicConfig() {
+    const res = await fetch(state.apiBase.replace(/\/$/, "") + "/admin-panel/public-config");
+    if (!res.ok) throw new Error("تعذّر قراءة إعدادات الدخول من الخادم (" + res.status + ").");
+    return res.json();
   }
-  $("googleBtn").addEventListener("click", async () => {
-    const ge = $("gateError");
-    ge.classList.add("hidden");
+
+  async function signIn() {
+    const err = $("gateErr");
+    err.classList.add("hidden");
     try {
-      state.apiBase = $("apiBaseInput").value.trim() || (location.origin + "/api/v1");
-      localStorage.setItem("alfurkan_admin_api", state.apiBase);
-      const cfgRes = await fetch(state.apiBase.replace(/\/$/, "") + "/admin-panel/public-config");
-      const cfg = await cfgRes.json();
+      state.apiBase = $("apiBase").value.trim() || location.origin + "/api/v1";
+      localStorage.setItem("alfurkan_api_base", state.apiBase);
+      const cfg = await loadPublicConfig();
       if (!cfg.firebaseWeb || !cfg.firebaseWeb.apiKey) {
-        throw new Error("إعدادات دخول جوجل غير مهيأة على الخادم (FIREBASE_WEB_API_KEY).");
+        throw new Error("إعدادات Firebase غير مهيّأة على الخادم (FIREBASE_WEB_API_KEY).");
       }
-      if (!window.firebase) throw new Error("مكتبة Firebase لم تُحمّل — تحقق من الاتصال.");
+      if (!window.firebase) throw new Error("مكتبة Firebase لم تُحمّل — تحقّق من الاتصال.");
       if (!firebase.apps.length) firebase.initializeApp(cfg.firebaseWeb);
       const provider = new firebase.auth.GoogleAuthProvider();
-      provider.setCustomParameters({
-        login_hint: cfg.developerEmail || undefined,
-        prompt: "select_account",
-      });
+      provider.setCustomParameters({ login_hint: cfg.developerEmail || undefined, prompt: "select_account" });
       const result = await firebase.auth().signInWithPopup(provider);
-      const idToken = await result.user.getIdToken();
+      const token = await result.user.getIdToken();
       const res = await fetch(state.apiBase.replace(/\/$/, "") + "/admin/auth/google", {
         method: "POST",
-        headers: { authorization: "Bearer " + idToken, "content-type": "application/json" },
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
         body: "{}",
       });
-      const body = await res.json().catch(() => null);
       if (!res.ok) {
+        const b = await res.json().catch(() => null);
         await firebase.auth().signOut();
-        throw new Error((body && body.message) || ("خطأ " + res.status));
+        throw new Error((b && b.message) || "خطأ " + res.status);
       }
-      state.googleUser = result.user;
-      showApp();
-      await loadMe();
-      await refreshAll();
+      state.user = result.user;
+      await enterApp();
     } catch (e) {
       if (e && e.code === "auth/popup-closed-by-user") return;
-      ge.textContent = "تعذّر الدخول بجوجل: " + ((e && e.message) || e);
-      ge.classList.remove("hidden");
+      err.textContent = "تعذّر الدخول: " + ((e && e.message) || e);
+      err.classList.remove("hidden");
     }
-  });
-  $("logoutBtn").addEventListener("click", async () => {
-    state.googleUser = null;
-    state.permissions = null;
-    state.config = null;
-    state.release = null;
-    state.notifications = [];
-    try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
-    showGate("تم تسجيل الخروج.");
-  });
-  $("gateForm").addEventListener("submit", (e) => {
-    e.preventDefault();
-    $("googleBtn").click();
-  });
+  }
 
-  // ── Permissions + tabs ──────────────────────────────────
-  function can(permission) {
-    return !state.permissions || state.permissions.includes(permission);
+  async function enterApp() {
+    $("gate").classList.add("hidden");
+    $("app").classList.remove("hidden");
+    await loadMe();
+    buildNav();
+    const first = TABS.find((t) => can(t.perm));
+    await activate(first ? first.id : "overview");
   }
-  function applyPermissions() {
-    document.querySelectorAll("[data-permission]").forEach((node) => {
-      node.classList.toggle("hidden", !can(node.dataset.permission));
-    });
-    const active = document.querySelector('.tab[data-tab="' + state.activeTab + '"]');
-    if (!active || active.classList.contains("hidden")) {
-      const first = [...document.querySelectorAll(".tab")].find((b) => !b.classList.contains("hidden"));
-      if (first) activateTab(first.dataset.tab);
-    }
+
+  function can(perm) {
+    if (!state.perms) return false;
+    return state.perms.includes(perm);
   }
+
   async function loadMe() {
     try {
       const me = await api("/admin/me");
-      state.permissions = Array.isArray(me.permissions) ? me.permissions : [];
-      $("whoami").textContent = "الدور: " + (me.roleTemplate || "—") + " • " + state.permissions.length + " صلاحية";
+      state.me = me;
+      state.perms = Array.isArray(me.permissions) ? me.permissions : [];
     } catch (e) {
-      if (e.message === "unauthorized") return; // the gate is already shown
-      // Keep the UI usable when /admin/me fails: every route still enforces
-      // the real permission server-side, so nothing is weakened.
-      state.permissions = null;
+      if (e.message === "unauthorized") return;
+      state.perms = [];
+      toast("تعذّر قراءة الصلاحيات: " + e.message, true);
     }
-    applyPermissions();
-  }
-  function activateTab(name) {
-    const btn = document.querySelector('.tab[data-tab="' + name + '"]');
-    if (!btn || btn.classList.contains("hidden")) return;
-    state.activeTab = name;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + name));
-    if (name === "config") loadConfig().catch(showLoadError);
-    if (name === "updates") {
-      loadRelease().catch(showLoadError);
-      loadReleaseStats().catch(showLoadError);
-      loadReleaseHistory().catch(showLoadError);
-    }
-    if (name === "notifications") loadNotifications().catch(showLoadError);
-  }
-  function showLoadError(e) {
-    if (e.message !== "unauthorized") toast("تعذّر التحميل: " + e.message, true);
-  }
-  document.querySelectorAll(".tab").forEach((b) => {
-    b.addEventListener("click", () => activateTab(b.dataset.tab));
-  });
-
-  // ── Confirmation modal ─────────────────────────────────
-  function confirmAction(title, content) {
-    return new Promise((resolve) => {
-      $("confirmTitle").textContent = title;
-      const body = $("confirmBody");
-      body.innerHTML = "";
-      if (typeof content === "string") body.textContent = content;
-      else if (content) body.appendChild(content);
-      $("confirmModal").classList.remove("hidden");
-      const finish = (ok) => {
-        $("confirmModal").classList.add("hidden");
-        $("confirmOk").removeEventListener("click", onOk);
-        $("confirmCancel").removeEventListener("click", onCancel);
-        resolve(ok);
-      };
-      const onOk = () => finish(true);
-      const onCancel = () => finish(false);
-      $("confirmOk").addEventListener("click", onOk);
-      $("confirmCancel").addEventListener("click", onCancel);
-    });
+    const email = state.user && state.user.email ? state.user.email : "—";
+    $("meName").textContent = email;
+    $("meRole").textContent = (state.me && state.me.roleTemplate) || "—";
+    $("meAvatar").textContent = (email[0] || "?").toUpperCase();
+    $("connState").textContent = state.apiBase.replace(/^https?:\/\//, "");
   }
 
-  // ── Filters ────────────────────────────────────────────
-  function fillSelect(sel, entries, allLabel) {
-    sel.innerHTML = "";
-    const all = document.createElement("option");
-    all.value = "";
-    all.textContent = allLabel;
-    sel.appendChild(all);
-    for (const [value, label] of entries) {
-      const o = document.createElement("option");
-      o.value = value;
-      o.textContent = label;
-      sel.appendChild(o);
+  // ── nav ─────────────────────────────────────────────────────────────
+  function buildNav() {
+    const nav = $("nav");
+    nav.innerHTML = "";
+    let group = null;
+    for (const tab of TABS) {
+      if (!can(tab.perm)) continue;
+      if (tab.group !== group) {
+        group = tab.group;
+        nav.append(h("div", { class: "grp", text: group }));
+      }
+      const badge = tab.badge ? h("span", { class: "badge hidden", id: "badge-" + tab.badge }) : null;
+      nav.append(h("button", {
+        type: "button", "data-tab": tab.id, onClick: () => activate(tab.id),
+      }, tab.label, badge));
     }
   }
-  fillSelect($("statusFilter"), Object.entries(STATUS_LABELS), "كل الحالات");
-  fillSelect($("categoryFilter"), Object.entries(CATEGORY_LABELS), "كل التصنيفات");
-  fillSelect($("dStatus"), Object.entries(STATUS_LABELS), "اختر حالة…");
-  for (const id of ["statusFilter", "categoryFilter", "priorityFilter", "unansweredOnly"]) {
-    $(id).addEventListener("change", () => loadList(true));
-  }
-  $("searchInput").addEventListener("input", () => renderList());
 
-  // ── Stats + overview ───────────────────────────────────
-  async function loadStats() {
-    const s = await api("/admin-panel/stats");
-    const row = $("statsRow");
-    row.innerHTML = "";
-    const cards = [
-      ["الكل", s.total, ""],
-      ["بدون رد", s.unanswered, "unanswered"],
-      ["وصل حديثًا", s.byStatus?.received ?? 0, "received"],
-      ["قيد التنفيذ", s.byStatus?.in_progress ?? 0, "in_progress"],
-      ["تم الحل", s.byStatus?.resolved ?? 0, "resolved"],
-    ];
-    for (const [label, num, filter] of cards) {
-      const c = el("div", "stat");
-      c.appendChild(el("div", "num", fmtNum(num)));
-      c.appendChild(el("div", "lab", label + (s.capped ? " (من آخر ١٠٠ لكل حالة)" : "")));
-      c.addEventListener("click", () => {
-        const f = $("statusFilter");
-        if (filter === "unanswered") {
-          $("unansweredOnly").value = "1";
-          f.value = "";
-        } else {
-          $("unansweredOnly").value = "";
-          f.value = filter;
-        }
-        activateTab("feedback");
-        loadList(true);
-      });
-      row.appendChild(c);
+  function setBadge(key, value) {
+    state.badges[key] = value;
+    const el = $("badge-" + key);
+    if (!el) return;
+    if (!value) { el.classList.add("hidden"); return; }
+    el.textContent = typeof value === "number" ? fmtNum(value) : String(value);
+    el.classList.remove("hidden");
+  }
+
+  async function activate(id) {
+    const tab = TABS.find((t) => t.id === id);
+    if (!tab || !can(tab.perm)) return;
+    state.tab = id;
+    document.querySelectorAll(".nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === id));
+    document.querySelectorAll(".screen").forEach((s) => s.classList.toggle("on", s.id === "s-" + id));
+    $("crumbNow").textContent = tab.label;
+    closeMenu();
+    try {
+      await RENDER[id]();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("تعذّر التحميل: " + e.message, true);
     }
-    $("heroFeedbackChip").textContent = "البلاغات: " + fmtNum(s.total) + " • بدون رد: " + fmtNum(s.unanswered);
-    $("connState").textContent = "متصل بـ " + state.apiBase;
   }
 
-  async function loadOverview() {
+  // ── overview ────────────────────────────────────────────────────────
+  async function renderOverview() {
+    const root = $("s-overview");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "نظرة عامة" }),
+        h("div", { class: "sub", text: "حالة التطبيق الآن" }))));
     const o = await api("/admin-panel/overview");
-    const grid = $("overviewGrid");
-    grid.innerHTML = "";
-    const cards = [
-      ["آخر إصدار", o.release ? (o.release.latestVersionName + " (+" + o.release.latestVersionCode + ")") : "غير منشور"],
-      ["أجهزة المستخدمين", o.counts.userDevices.count + (o.counts.userDevices.capped ? "+" : "")],
-      ["أجهزة الأدمن", o.counts.adminDevices],
-      ["إشعارات مرسلة", o.counts.notificationsSent.count],
-      ["دعوات معلقة", o.counts.invitations.pending],
-      ["مهام معلقة", o.counts.outboxPending.email + o.counts.outboxPending.adminAction],
-    ];
-    for (const [label, num] of cards) {
-      const c = el("div", "stat");
-      c.appendChild(el("div", "num", num));
-      c.appendChild(el("div", "lab", label));
-      grid.appendChild(c);
-    }
-    if (o.release) {
-      $("heroReleaseChip").textContent =
-        "التحديث: " + o.release.latestVersionName + (o.release.force ? " • إجباري" : " • اختياري");
-    } else {
-      $("heroReleaseChip").textContent = "التحديث: لا يوجد إصدار منشور";
-    }
+    const f = o.feedback || {};
+    const counts = o.counts || {};
     const missing = (o.system && o.system.missingConfig) || [];
-    $("overviewSys").textContent =
-      "حالة النظام: " + (missing.length ? ("متغيرات ناقصة: " + missing.join(", ")) : "سليم") +
-      " • فحص التطبيقات: " + (o.system ? o.system.appCheckMode : "-") +
-      (o.counts.notificationsSent.last ? " • آخر إشعار: " + o.counts.notificationsSent.last.title : "");
-    if (o.consoleLinks) {
-      $("linkCrashlytics").href = o.consoleLinks.crashlytics;
-      $("linkAnalytics").href = o.consoleLinks.analytics;
-      $("linkPerformance").href = o.consoleLinks.performance;
+
+    const kpis = [
+      ["أجهزة المستخدمين", counts.userDevices ? fmtNum(counts.userDevices.count) + (counts.userDevices.capped ? "+" : "") : "—"],
+      ["أجهزة الأدمن", fmtNum(counts.adminDevices || 0)],
+      ["إشعارات مرسلة", counts.notificationsSent ? fmtNum(counts.notificationsSent.count) : "—"],
+      ["دعوات معلقة", counts.invitations ? fmtNum(counts.invitations.pending) : "—"],
+    ];
+    root.append(h("div", { class: "grid k4", style: "margin-bottom:14px" },
+      kpis.map(([lab, n]) => h("div", { class: "card kpi" },
+        h("div", { class: "lab", text: lab }),
+        h("div", { class: "n", text: n, dir: n.endsWith("+") ? "ltr" : null })))));
+
+    const outbox = counts.outboxPending || {};
+    const attention = [];
+    if (f.unanswered) attention.push(["bad", "بلاغات بلا رد", fmtNum(f.unanswered) + " بلاغًا لم يُرد عليه", () => activate("feedback")]);
+    if (outbox.email || outbox.adminAction) attention.push(["warn", "مهام عالقة في صندوق الصادر", fmtNum((outbox.email || 0) + (outbox.adminAction || 0)) + " مهمة تنتظر الإرسال", null]);
+    if (missing.length) attention.push(["warn", "متغيرات بيئة ناقصة", missing.join(", "), null]);
+    if (o.release && /google\.com/.test(o.release.apkUrl || "")) attention.push(["bad", "الإصدار المنشور يشير إلى رابط غير صالح", "apkUrl: " + o.release.apkUrl, () => activate("releases")]);
+    if (!attention.length) attention.push(["acc", "لا شيء يحتاج انتباهك", "كل شيء يعمل كما هو متوقع", null]);
+
+    root.append(h("div", { class: "card", style: "margin-bottom:14px" },
+      h("div", { class: "card-h" }, h("h3", { text: "يحتاج انتباهك" })),
+      h("div", {}, attention.map(([tone, title, detail, go]) =>
+        h("div", { class: "row", style: "padding:11px 16px;border-bottom:1px solid var(--line)" },
+          chip(tone === "acc" ? "سليم" : tone === "bad" ? "حرج" : "تحذير", tone),
+          h("div", {}, h("b", { style: "font-size:13px", text: title }), h("div", { class: "tiny", text: detail })),
+          h("div", { style: "margin-right:auto" }, go ? h("button", { class: "btn sm", text: "فتح", onClick: go }) : null))))));
+
+    const rel = o.release;
+    root.append(h("div", { class: "grid k2" },
+      h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "الإصدار الحالي" }),
+          h("div", { class: "r" }, chip(rel ? "منشور" : "لا يوجد", rel ? "acc" : "mut"))),
+        h("div", { class: "pad col" },
+          rel ? h("div", {},
+            h("div", { style: "font-size:17px;font-weight:600", text: rel.latestVersionName + " (" + rel.latestVersionCode + ")" }),
+            h("div", { class: "tiny", text: "أدنى مدعوم: " + rel.minSupportedVersionCode + " · " + (rel.force ? "إجباري" : "اختياري") }),
+            h("div", { class: "mono", style: "margin-top:8px;word-break:break-all", text: rel.apkUrl }),
+            h("div", { class: "tiny", style: "margin-top:6px", text: "نُشر " + fmtDate(rel.publishedAt) }))
+            : h("div", { class: "tiny", text: "لا يوجد إصدار منشور — التطبيق لا يطلب أي تحديث." }),
+          h("button", { class: "btn sm", text: "إدارة الإصدارات", onClick: () => activate("releases") }))),
+      h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "البلاغات" }),
+          h("div", { class: "r" }, f.capped ? chip("أرقام جزئية", "warn") : chip("دقيق", "acc"))),
+        h("div", { class: "pad col" },
+          h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "tiny", text: "الإجمالي" }), h("b", { text: fmtNum(f.total || 0) })),
+          h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "tiny", text: "بلا رد" }), h("b", { text: fmtNum(f.unanswered || 0) })),
+          Object.entries(f.byStatus || {}).slice(0, 4).map(([k, v]) =>
+            h("div", { class: "row", style: "justify-content:space-between" },
+              h("span", { class: "tiny", text: STATUS_LABELS[k] || k }), h("span", { class: "mono", text: fmtNum(v) })))))));
+  }
+
+  // ── feedback ────────────────────────────────────────────────────────
+  async function renderFeedback() {
+    const root = $("s-feedback");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "البلاغات" }),
+        h("div", { class: "sub", text: "آخر ٥٠ بلاغًا في كل تحميل" })),
+      h("div", { class: "acts" },
+        h("select", { class: "btn", onChange: (e) => { state.feedback.status = e.target.value; loadFeedback(true); } },
+          h("option", { value: "", text: "كل الحالات" }),
+          Object.entries(STATUS_LABELS).map(([v, l]) => h("option", { value: v, text: l }))))));
+
+    const wrap = h("div", { class: "two" });
+    const listCard = h("div", { class: "card" }, h("div", { class: "card-h" }, h("h3", { text: "القائمة" })));
+    const list = h("div", { class: "list-scroll", id: "fbList" });
+    listCard.append(list);
+    const detailCard = h("div", { class: "card", id: "fbDetail" },
+      h("div", { class: "empty mid", text: "اختر بلاغًا من القائمة." }));
+    wrap.append(listCard, detailCard);
+    root.append(wrap);
+    await loadFeedback(true);
+  }
+
+  async function loadFeedback(reset) {
+    const q = new URLSearchParams({ limit: "50" });
+    if (state.feedback.status) q.set("status", state.feedback.status);
+    if (!reset && state.feedback.cursor) q.set("cursor", state.feedback.cursor);
+    const rows = await api("/admin/feedback?" + q.toString());
+    const items = Array.isArray(rows) ? rows : [];
+    state.feedback.items = reset ? items : state.feedback.items.concat(items);
+    state.feedback.cursor = items.length ? items[items.length - 1].createdAt : null;
+    const list = $("fbList");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!state.feedback.items.length) {
+      list.append(h("div", { class: "empty", text: "لا توجد بلاغات مطابقة." }));
+      return;
+    }
+    for (const r of state.feedback.items) {
+      list.append(h("div", {
+        class: "list-item" + (state.feedback.selected === r.feedbackId ? " sel" : ""),
+        onClick: () => openFeedback(r.feedbackId),
+      },
+        h("div", { class: "row" },
+          h("span", { class: "mono", text: r.referenceId || r.feedbackId }),
+          h("span", { style: "margin-right:auto" },
+            chip(PRIORITY_LABELS[r.priority] || r.priority || "—", PRIORITY_TONE[r.priority] || "mut"))),
+        h("div", { style: "font-size:12.5px;margin-top:6px", text: (r.title ? r.title + " — " : "") + (r.message || "").slice(0, 120) }),
+        h("div", { class: "tiny", style: "margin-top:4px",
+          text: [STATUS_LABELS[r.status] || r.status, r.appVersion, fmtDate(r.createdAt)].filter(Boolean).join(" · ") })));
+    }
+    if (state.feedback.items.length >= 50) {
+      list.append(h("div", { style: "padding:12px" },
+        h("button", { class: "btn sm", text: "تحميل المزيد", onClick: () => loadFeedback(false) })));
     }
   }
 
-  // ── Feedback list ──────────────────────────────────────
-  function listQuery(cursor) {
-    const p = new URLSearchParams();
-    p.set("limit", "50");
-    const st = $("statusFilter").value;
-    const cat = $("categoryFilter").value;
-    if (st) p.set("status", st);
-    if (cat) p.set("category", cat);
-    if (cursor) p.set("cursor", cursor);
-    return "/admin-panel/feedback?" + p.toString();
-  }
-  async function loadList(reset) {
-    try {
-      const rows = await api(listQuery(reset ? null : state.nextCursor));
-      const arr = Array.isArray(rows) ? rows : [];
-      if (reset) state.items = arr; else state.items = state.items.concat(arr);
-      state.nextCursor = arr.length ? arr[arr.length - 1].createdAt : null;
-      $("moreBtn").classList.toggle("hidden", arr.length < 50);
-      renderList();
-    } catch (e) {
-      if (e.message !== "unauthorized") toast("تعذّر تحميل القائمة: " + e.message, true);
-    }
-  }
-  $("moreBtn").addEventListener("click", () => loadList(false));
-
-  function filteredItems() {
-    const q = $("searchInput").value.trim();
-    const pr = $("priorityFilter").value;
-    const unans = $("unansweredOnly").value === "1";
-    return state.items.filter((r) => {
-      if (pr && r.priority !== pr) return false;
-      if (unans && (r.responses?.length || 0) > 0) return false;
-      if (q) {
-        const hay = [r.message, r.title, r.referenceId, r.category, r.appVersion]
-          .filter(Boolean).join(" ");
-        if (!hay.includes(q)) return false;
-      }
-      return true;
+  async function openFeedback(id) {
+    state.feedback.selected = id;
+    document.querySelectorAll("#fbList .list-item").forEach((el, i) => {
+      el.classList.toggle("sel", state.feedback.items[i] && state.feedback.items[i].feedbackId === id);
     });
-  }
-  function renderList() {
-    const box = $("list");
-    box.innerHTML = "";
-    const items = filteredItems();
-    $("listTitle").textContent = "البلاغات (" + items.length + ")";
-    if (!items.length) {
-      box.appendChild(el("div", "empty", "لا توجد بلاغات مطابقة حاليًا."));
-      return;
-    }
-    for (const r of items) {
-      const card = el("article", "row-card" + (r.feedbackId === state.selectedId ? " selected" : "") +
-        ((r.responses?.length || 0) === 0 && r.status !== "resolved" ? " unanswered" : ""));
-      const top = el("div", "row-top");
-      top.appendChild(el("span", "ref", r.referenceId || r.feedbackId));
-      top.appendChild(el("span", "chip st-" + r.status, STATUS_LABELS[r.status] || r.status));
-      top.appendChild(el("span", "chip pr-" + r.priority, PRIORITY_LABELS[r.priority] || r.priority));
-      top.appendChild(el("span", "chip", CATEGORY_LABELS[r.category] || r.category));
-      if ((r.responses?.length || 0) > 0) {
-        top.appendChild(el("span", "chip badge-count", "ردود: " + r.responses.length));
-      }
-      card.appendChild(top);
-      card.appendChild(el("p", "excerpt", r.title ? r.title + " — " + r.message : r.message));
-      const meta = el("div", "meta");
-      meta.appendChild(el("span", null, fmtDate(r.createdAt)));
-      meta.appendChild(el("span", null, "الإصدار " + (r.appVersion || "—")));
-      meta.appendChild(el("span", null, TYPE_LABELS[r.type] || r.type));
-      if (r.severity) meta.appendChild(el("span", null, "الخطورة: " + (SEVERITY_LABELS[r.severity] || r.severity)));
-      card.appendChild(meta);
-      card.addEventListener("click", () => openDetail(r.feedbackId));
-      box.appendChild(card);
-    }
+    const r = await api("/admin/feedback/" + encodeURIComponent(id));
+    const card = $("fbDetail");
+    card.innerHTML = "";
+    const canWrite = can("feedback.status");
+
+    const reply = h("textarea", { placeholder: "اكتب ردًا للمستخدم…" });
+    const note = h("textarea", { placeholder: "ملاحظة داخلية (لا تظهر للمستخدم)…" });
+
+    card.append(
+      h("div", { class: "card-h" },
+        h("span", { class: "mono", text: r.referenceId || r.feedbackId }),
+        chip(STATUS_LABELS[r.status] || r.status, "mut"),
+        chip(PRIORITY_LABELS[r.priority] || r.priority || "—", PRIORITY_TONE[r.priority] || "mut"),
+        chip(CATEGORY_LABELS[r.category] || r.category || "—", "mut")),
+      h("div", { style: "display:grid;grid-template-columns:1fr 240px" },
+        h("div", { style: "padding:16px 18px;border-left:1px solid var(--line)" },
+          h("div", { style: "font-size:15px;font-weight:600", text: r.title || "بلاغ" }),
+          h("div", { class: "tiny", style: "margin-top:4px", text: fmtDate(r.createdAt) }),
+          h("div", { class: "col", style: "gap:10px;margin-top:14px" },
+            h("div", { class: "bubble user", text: r.message || "" }),
+            (r.responses || []).map((resp) => h("div", { class: "bubble dev", text: resp.message })),
+            (r.responses || []).length ? null : h("div", { class: "tiny", text: "لا ردود بعد." })),
+          canWrite ? h("div", { style: "margin-top:16px" },
+            reply,
+            h("div", { class: "row", style: "margin-top:8px" },
+              h("button", { class: "btn pri sm", text: "إرسال الرد", onClick: async () => {
+                const text = reply.value.trim();
+                if (!text) { toast("اكتب نص الرد أولًا.", true); return; }
+                await patchFeedback(id, { response: text }, "تم إرسال الرد.");
+              } }))) : null,
+          canWrite ? h("div", { style: "margin-top:18px" },
+            h("div", { class: "tiny", style: "margin-bottom:6px", text: "ملاحظات داخلية" }),
+            (r.internalNotes || []).map((n) => h("div", { class: "tiny", style: "padding:6px 0", text: n.content + " · " + fmtDate(n.createdAt) })),
+            note,
+            h("div", { class: "row", style: "margin-top:8px" },
+              h("button", { class: "btn sm", text: "إضافة ملاحظة", onClick: async () => {
+                const text = note.value.trim();
+                if (!text) { toast("اكتب الملاحظة أولًا.", true); return; }
+                await patchFeedback(id, { internalNote: text }, "أُضيفت الملاحظة.");
+              } }))) : null),
+        h("div", { style: "padding:16px" },
+          h("div", { class: "tiny", style: "margin-bottom:8px", text: "بيانات البلاغ" }),
+          h("div", { class: "col", style: "gap:7px;font-size:12px" },
+            [["الإصدار", r.appVersion], ["المنصة", r.platform], ["اللغة", r.locale],
+             ["الشاشة", r.screen], ["النوع", TYPE_LABELS[r.type] || r.type], ["المستخدم", r.uid]]
+              .map(([k, v]) => h("div", { class: "row", style: "justify-content:space-between" },
+                h("span", { class: "tiny", text: k }), h("span", { class: "mono", text: v || "—" })))),
+          canWrite ? h("div", { style: "margin-top:14px" },
+            h("label", { class: "field" }, h("span", { text: "الحالة" }),
+              h("select", { id: "fbStatus" }, Object.entries(STATUS_LABELS).map(([v, l]) =>
+                h("option", { value: v, text: l, selected: v === r.status })))),
+            h("label", { class: "field" }, h("span", { text: "الأولوية" }),
+              h("select", { id: "fbPriority" }, Object.entries(PRIORITY_LABELS).map(([v, l]) =>
+                h("option", { value: v, text: l, selected: v === r.priority })))),
+            h("button", { class: "btn sm", text: "حفظ", onClick: () =>
+              patchFeedback(id, { status: $("fbStatus").value, priority: $("fbPriority").value }, "تم الحفظ.") })) : null)));
   }
 
-  // ── Feedback detail ────────────────────────────────────
-  async function openDetail(id) {
-    state.selectedId = id;
-    renderList();
-    let r;
+  async function patchFeedback(id, patch, okMsg) {
     try {
-      r = await api("/admin-panel/feedback/" + encodeURIComponent(id));
-    } catch (e) {
-      if (e.message !== "unauthorized") toast("تعذّر فتح التفاصيل: " + e.message, true);
-      return;
-    }
-    $("detailEmpty").classList.add("hidden");
-    $("detailBody").classList.remove("hidden");
-    $("dRef").textContent = "بلاغ " + (r.referenceId || r.feedbackId);
-    const chips = $("dChips");
-    chips.innerHTML = "";
-    chips.appendChild(el("span", "chip st-" + r.status, STATUS_LABELS[r.status] || r.status));
-    chips.appendChild(el("span", "chip pr-" + r.priority, PRIORITY_LABELS[r.priority] || r.priority));
-    chips.appendChild(el("span", "chip", CATEGORY_LABELS[r.category] || r.category));
-
-    const kv = $("dKv");
-    kv.innerHTML = "";
-    kvRow(kv, "الرسالة", r.message);
-    kvRow(kv, "النوع", TYPE_LABELS[r.type] || r.type);
-    kvRow(kv, "الخطورة", SEVERITY_LABELS[r.severity] || r.severity);
-    kvRow(kv, "الشاشة", r.screen);
-    kvRow(kv, "السورة / الآية", r.surah ? (r.surah + (r.ayah ? ":" + r.ayah : "")) : (r.ayah || null));
-    kvRow(kv, "التوقع", r.expectedBehavior);
-    kvRow(kv, "الفعلي", r.actualBehavior);
-    kvRow(kv, "خطوات الوصول", r.steps);
-    kvRow(kv, "التكرار", r.frequency);
-    kvRow(kv, "الإصدار", r.appVersion + (r.buildNumber ? " (بناء " + r.buildNumber + ")" : ""));
-    kvRow(kv, "اللغة", r.locale);
-    kvRow(kv, "المنصة", r.platform);
-    kvRow(kv, "معرّف المستخدم", r.uid);
-    kvRow(kv, "المرجع", r.referenceId);
-    kvRow(kv, "أُنشئ", fmtDate(r.createdAt));
-    kvRow(kv, "آخر تحديث", fmtDate(r.updatedAt));
-    kvRow(kv, "حُلّ في", fmtDate(r.resolvedAt));
-
-    const diagEntries = r.diagnostics ? Object.entries(r.diagnostics) : [];
-    $("dDiagWrap").classList.toggle("hidden", diagEntries.length === 0);
-    const dg = $("dDiag");
-    dg.innerHTML = "";
-    for (const [k, v] of diagEntries) kvRow(dg, k, String(v));
-
-    const atts = r.attachmentMeta || [];
-    $("dAttachWrap").classList.toggle("hidden", atts.length === 0);
-    $("dAttach").textContent = atts.length
-      ? atts.map((a) => a.kind + " · " + a.mime + " · " + Math.round((a.bytes || 0) / 1024) + "KB").join(" | ") +
-        " — محتوى المرفقات موجود في قناة العمليات فقط، واللوحة تعرض البيانات الوصفية."
-      : "";
-
-    const thread = $("dThread");
-    thread.innerHTML = "";
-    const user = el("div", "thread-msg mine");
-    user.appendChild(document.createTextNode(r.message));
-    user.appendChild(el("span", "t", "المستخدم · " + fmtDate(r.createdAt)));
-    thread.appendChild(user);
-    for (const resp of r.responses || []) {
-      const m = el("div", "thread-msg theirs");
-      m.appendChild(document.createTextNode(resp.message));
-      m.appendChild(el("span", "t", "المطوّر · " + fmtDate(resp.createdAt)));
-      thread.appendChild(m);
-    }
-    if (!(r.responses || []).length) {
-      thread.appendChild(el("p", "muted", "لا ردود بعد."));
-    }
-
-    const notes = $("dNotes");
-    notes.innerHTML = "";
-    for (const n of r.internalNotes || []) {
-      const b = el("div", "note-box");
-      b.appendChild(document.createTextNode(n.content));
-      b.appendChild(el("span", "t muted", " · " + fmtDate(n.createdAt) + " · " + (n.adminId || "")));
-      notes.appendChild(b);
-    }
-    if (!(r.internalNotes || []).length) notes.appendChild(el("p", "muted", "لا ملاحظات داخلية."));
-
-    const hist = $("dHistory");
-    hist.innerHTML = "";
-    for (const h of r.statusHistory || []) {
-      hist.appendChild(el("div", null,
-        fmtDate(h.timestamp) + " — " +
-        (h.previousStatus ? (STATUS_LABELS[h.previousStatus] || h.previousStatus) + " ← " : "إنشاء ← ") +
-        (STATUS_LABELS[h.newStatus] || h.newStatus) + " (" + (h.changedBy || "") + ")"));
-    }
-
-    $("dStatus").value = r.status;
-    $("dPriority").value = r.priority;
-    $("replyAdvance").checked = false;
-    $("replyText").value = "";
-    $("noteText").value = "";
-  }
-
-  async function patchSelected(patch, okMsg) {
-    if (!state.selectedId) return;
-    try {
-      const updated = await api("/admin-panel/feedback/" + encodeURIComponent(state.selectedId), {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      });
+      await api("/admin/feedback/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify(patch) });
       toast(okMsg);
-      await loadStats();
-      await loadList(true);
-      await openDetail(state.selectedId);
-      return updated;
+      await loadFeedback(true);
+      await openFeedback(id);
     } catch (e) {
       if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
     }
   }
-  $("sendReplyBtn").addEventListener("click", () => {
-    const text = $("replyText").value.trim();
-    if (!text) { toast("اكتب نص الرد أولًا.", true); return; }
-    const patch = { response: text };
-    if ($("replyAdvance").checked) patch.status = "in_progress";
-    patchSelected(patch, "تم إرسال الرد إلى المستخدم.");
-  });
-  $("saveMetaBtn").addEventListener("click", () => {
-    patchSelected(
-      { status: $("dStatus").value, priority: $("dPriority").value },
-      "تم حفظ الحالة والأولوية."
-    );
-  });
-  $("sendNoteBtn").addEventListener("click", () => {
-    const text = $("noteText").value.trim();
-    if (!text) { toast("اكتب الملاحظة أولًا.", true); return; }
-    patchSelected({ internalNote: text }, "أُضيفت الملاحظة الداخلية.");
-  });
 
-  // ── Notifications: compose, preview, confirm ────────────
-  function annPayload() {
-    const payload = {
-      title: $("annTitle").value.trim(),
-      body: $("annBody").value.trim(),
-      kind: $("annKind").value,
-    };
-    const route = $("annRoute").value;
-    if (route) payload.route = route;
-    const targetUid = $("annTarget").value.trim();
-    if (targetUid) payload.targetUid = targetUid;
-    const expires = parseInt($("annExpiry").value, 10);
-    if (Number.isFinite(expires)) payload.expiresInDays = expires;
-    return payload;
+  // ── chats ───────────────────────────────────────────────────────────
+  async function renderChats() {
+    const root = $("s-chats");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "المحادثات" }),
+        h("div", { class: "sub", text: "محادثات المستخدمين مع المطوّر — نصوص فقط" }))));
+    const stats = await api("/admin/threads/stats").catch(() => null);
+    if (stats) setBadge("chats", stats.waiting);
+    root.append(h("div", { class: "three" },
+      h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "القائمة" }),
+          h("div", { class: "r" }, stats ? chip("تنتظر " + fmtNum(stats.waiting), stats.waiting ? "warn" : "acc") : null)),
+        h("div", { class: "list-scroll", id: "chatList" })),
+      h("div", { class: "card", id: "chatDetail" }, h("div", { class: "empty mid", text: "اختر محادثة." })),
+      h("div", { class: "col", id: "chatMeta" })));
+    await loadChats();
   }
-  function previewCard(payload) {
-    const card = el("div", "preview-card");
-    const head = el("div", "push-head");
-    head.appendChild(el("span", "app-icon", "ف"));
-    head.appendChild(el("span", null, "الفرقان"));
-    head.appendChild(el("span", "push-time", "الآن"));
-    card.appendChild(head);
-    card.appendChild(el("div", "pt", payload.title || "عنوان الإعلان"));
-    card.appendChild(el("div", "pb", payload.body || "نص الإعلان…"));
-    const action = el("div", "push-action", ROUTE_ACTIONS[payload.route] || "فتح");
-    card.appendChild(action);
-    const bits = [payload.targetUid ? "مستخدم: " + payload.targetUid : "بث لكل المستخدمين"];
-    if (payload.route) bits.push("يفتح: " + (ROUTE_LABELS[payload.route] || payload.route));
-    if (payload.expiresInDays) bits.push("ينتهي بعد " + payload.expiresInDays + " يوم");
-    card.appendChild(el("div", "pm", bits.join(" • ")));
-    return card;
-  }
-  function renderAnnPreview() {
-    const box = $("annPreview");
-    box.innerHTML = "";
-    box.appendChild(previewCard(annPayload()));
-  }
-  for (const id of ["annTitle", "annBody", "annKind", "annRoute", "annTarget", "annExpiry"]) {
-    $(id).addEventListener("input", renderAnnPreview);
-    $(id).addEventListener("change", renderAnnPreview);
-  }
-  $("annSendBtn").addEventListener("click", async () => {
-    const payload = annPayload();
-    if (!payload.title || !payload.body) {
-      toast("اكتب عنوان الإعلان ونصّه أولًا.", true);
+
+  async function loadChats() {
+    const data = await api("/admin/threads?limit=50");
+    state.chats.items = (data && data.threads) || [];
+    const list = $("chatList");
+    if (!list) return;
+    list.innerHTML = "";
+    if (!state.chats.items.length) {
+      list.append(h("div", { class: "empty", text: "لا محادثات بعد." }));
       return;
     }
-    if (payload.expiresInDays !== undefined && (payload.expiresInDays < 1 || payload.expiresInDays > 365)) {
-      toast("مدة الانتهاء يجب أن تكون بين ١ و٣٦٥ يومًا.", true);
-      return;
+    for (const t of state.chats.items) {
+      list.append(h("div", {
+        class: "list-item" + (state.chats.selected === t.uid ? " sel" : ""),
+        onClick: () => openChat(t.uid),
+      },
+        h("div", { class: "row" },
+          h("span", { class: "mono", text: t.uid.slice(0, 12) }),
+          h("span", { style: "margin-right:auto" }, chip(SURFACE[t.surface] || t.surface || "—", "mut"))),
+        h("div", { style: "font-size:12.5px;margin-top:6px", text: t.lastMessagePreview || "—" }),
+        h("div", { class: "row", style: "margin-top:4px" },
+          h("span", { class: "tiny", text: fmtDate(t.lastMessageAt) }),
+          t.unreadForDev ? h("span", { class: "chip bad", style: "margin-right:auto", text: String(t.unreadForDev) }) : null)));
     }
-    if (!(await confirmAction("تأكيد إرسال الإعلان", previewCard(payload)))) return;
-    const btn = $("annSendBtn");
-    const st = $("annState");
-    btn.disabled = true;
-    st.textContent = "جارٍ الإرسال…";
-    try {
-      const res = await api("/admin-panel/notifications/send", {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      st.textContent = res && res.pushed
-        ? "تم الإرسال ووصل الدفع."
-        : "تم الحفظ في صندوق التطبيق (الدفع غير مهيأ).";
-      toast("تم إرسال الإعلان.");
-      $("annTitle").value = "";
-      $("annBody").value = "";
-      $("annTarget").value = "";
-      $("annExpiry").value = "";
-      renderAnnPreview();
-      await loadNotifications().catch(() => {});
-    } catch (e) {
-      st.textContent = "";
-      if (e.message !== "unauthorized") toast("فشل الإرسال: " + e.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
+  }
 
-  // ── Notification center list + phone preview ────────────
-  async function loadNotifications() {
-    const data = await api("/admin-panel/notifications?limit=50");
-    state.notifications = data && Array.isArray(data.notifications) ? data.notifications : [];
-    renderNotifications(data || {});
-  }
-  function renderNotifications(data) {
-    const box = $("notifList");
-    box.innerHTML = "";
-    if (!state.notifications.length) {
-      box.appendChild(el("div", "empty", "لا إشعارات مرسلة بعد."));
+  async function openChat(uid) {
+    state.chats.selected = uid;
+    document.querySelectorAll("#chatList .list-item").forEach((el, i) => {
+      el.classList.toggle("sel", state.chats.items[i] && state.chats.items[i].uid === uid);
+    });
+    const data = await api("/admin/threads/" + encodeURIComponent(uid));
+    state.chats.thread = data.thread;
+    state.chats.messages = data.messages || [];
+    if (data.thread && data.thread.unreadForDev) {
+      await api("/admin/threads/" + encodeURIComponent(uid) + "/read", { method: "POST", body: "{}" }).catch(() => null);
+      state.chats.thread.unreadForDev = 0;
+      loadChats().catch(() => null);
     }
-    for (const n of state.notifications) {
-      const row = el("article", "row-card notif-row");
-      const head = el("div", "notif-head");
-      const icon = el("span", "notif-kind");
-      icon.innerHTML = ICON_BY_KIND[n.kind] || ICON_BY_KIND.custom;
-      head.appendChild(icon);
-      const grow = el("div", "grow");
-      grow.appendChild(el("div", "notif-row-title", n.title || "بدون عنوان"));
-      grow.appendChild(el("div", "notif-row-body", n.body || ""));
-      head.appendChild(grow);
-      row.appendChild(head);
-      const top = el("div", "row-top");
-      top.style.marginTop = "8px";
-      top.appendChild(el("span", "chip", KIND_LABELS[n.kind] || n.kind || "إعلان"));
-      if (n.route) top.appendChild(el("span", "chip ok", ROUTE_LABELS[n.route] || n.route));
-      top.appendChild(el("span", "chip", n.targetUid ? "لمستخدم محدد" : "بث عام"));
-      top.appendChild(el("span", "chip warn", "قراءات: " + fmtNum(n.readCount || 0)));
-      row.appendChild(top);
-      const meta = el("div", "meta");
-      meta.appendChild(el("span", null, "أُنشئ: " + fmtDate(n.createdAt)));
-      if (n.expiresAt) meta.appendChild(el("span", null, "ينتهي: " + fmtDate(n.expiresAt)));
-      row.appendChild(meta);
-      row.addEventListener("click", () => openNotificationPreview(n));
-      box.appendChild(row);
-    }
-    const bits = [];
-    if (data.capped) bits.push("القائمة مقتطعة عند الحد الأقصى.");
-    if (data.readCountsCapped) bits.push("عدّاد القراءات جزئي.");
-    $("notifListState").textContent = bits.join(" ");
-  }
-  function openNotificationPreview(n) {
-    $("notifPhoneTitle").textContent = n.title || "بدون عنوان";
-    $("notifPhoneBody").textContent = n.body || "";
-    $("notifPhoneAction").textContent = ROUTE_ACTIONS[n.route] || "فتح";
-    $("notifPhoneRoute").textContent = n.route
-      ? (ROUTE_LABELS[n.route] || n.route) + " (" + n.route + ")"
-      : "بدون وجهة محددة";
-    const meta = $("notifModalMeta");
+    const card = $("chatDetail");
+    card.innerHTML = "";
+    const input = h("textarea", { placeholder: "اكتب ردًا… (نصوص فقط)" });
+    card.append(
+      h("div", { class: "card-h" },
+        h("span", { class: "mono", text: uid }),
+        chip(THREAD_STATUS[state.chats.thread.status] || state.chats.thread.status, "mut"),
+        h("div", { class: "r" },
+          can("chat.write") ? h("button", { class: "btn sm", text: "إغلاق", onClick: () => setChatStatus(uid, "closed") }) : null,
+          can("chat.write") ? h("button", { class: "btn sm danger", text: "حظر", onClick: () => setChatStatus(uid, "blocked") }) : null)),
+      h("div", { class: "thread-scroll" },
+        state.chats.messages.length
+          ? state.chats.messages.map((m) => h("div", { class: "bubble " + (m.from === "dev" ? "dev" : "user") },
+              m.text,
+              h("span", { class: "t", text: fmtDate(m.createdAt) + (m.from === "dev" ? (m.readByUser ? " · قُرئت" : " · لم تُقرأ") : "") })))
+          : h("div", { class: "empty", text: "لا رسائل." })),
+      can("chat.write") ? h("div", { style: "border-top:1px solid var(--line);padding:12px 14px" },
+        input,
+        h("div", { class: "row", style: "margin-top:8px" },
+          h("button", { class: "btn pri sm", text: "إرسال", onClick: () => sendChatReply(uid, input) }),
+          h("span", { class: "tiny", text: "يُرسل معه إشعار واحد لجهاز المستخدم" }))) : null);
+
+    const meta = $("chatMeta");
     meta.innerHTML = "";
-    meta.appendChild(el("span", "chip", KIND_LABELS[n.kind] || n.kind || "إعلان"));
-    meta.appendChild(el("span", "chip", n.targetUid ? "مستخدم: " + n.targetUid : "بث لكل المستخدمين"));
-    meta.appendChild(el("span", "chip warn", "قراءات: " + fmtNum(n.readCount || 0)));
-    meta.appendChild(el("span", "chip", "أُنشئ: " + fmtDate(n.createdAt)));
-    if (n.expiresAt) meta.appendChild(el("span", "chip", "ينتهي: " + fmtDate(n.expiresAt)));
-    if (n.feedbackId) meta.appendChild(el("span", "chip", "بلاغ: " + n.feedbackId));
-    $("notifModal").classList.remove("hidden");
+    const t = state.chats.thread;
+    meta.append(h("div", { class: "card pad" },
+      h("div", { class: "tiny", style: "margin-bottom:10px", text: "بيانات المحادثة" }),
+      h("div", { class: "col", style: "gap:8px;font-size:12px" },
+        [["المصدر", SURFACE[t.surface] || t.surface || "—"],
+         ["الرسائل", String(t.messageCount || 0)],
+         ["بدأت", fmtDate(t.createdAt)],
+         ["آخر رسالة", fmtDate(t.lastMessageAt)],
+         ["آخر زيارة لك", t.lastSeenDev ? fmtDate(t.lastSeenDev) : "—"]]
+          .map(([k, v]) => h("div", { class: "row", style: "justify-content:space-between" },
+            h("span", { class: "tiny", text: k }), h("span", { class: "mono", text: v }))))));
   }
-  $("notifRefreshBtn").addEventListener("click", () => loadNotifications().catch(showLoadError));
-  $("notifModalClose").addEventListener("click", () => $("notifModal").classList.add("hidden"));
-  $("notifModal").addEventListener("click", (e) => {
-    if (e.target === $("notifModal")) $("notifModal").classList.add("hidden");
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
-    $("notifModal").classList.add("hidden");
-    // Resolve a pending confirmation as "cancelled" instead of only hiding
-    // it: a hidden-but-unresolved promise would fire a stale action later.
-    if (!$("confirmModal").classList.contains("hidden")) $("confirmCancel").click();
-  });
 
-  // ── Updates: release card, stats, history, publish, withdraw ──
-  async function loadRelease() {
-    const r = await api("/admin/releases/android");
-    state.release = r;
-    renderRelease();
-  }
-  function fillReleaseForm(r) {
-    $("relName").value = r.latestVersionName ?? "";
-    $("relCode").value = r.latestVersionCode ?? "";
-    $("relMin").value = r.minSupportedVersionCode ?? 0;
-    $("relApk").value = r.apkUrl ?? "";
-    $("relStore").value = r.storeUrl ?? "";
-    $("relTitle").value = r.titleAr ?? "";
-    $("relMsg").value = r.messageAr ?? "";
-    $("relModeForced").checked = !!r.force;
-    $("relModeOptional").checked = !r.force;
-  }
-  function renderRelease() {
-    const r = state.release;
-    const dl = $("relCurrent");
-    dl.innerHTML = "";
-    const badges = $("relBadges");
-    badges.innerHTML = "";
-    if (!r) {
-      kvRow(dl, "الحالة", "لا يوجد إصدار منشور بعد.");
-      badges.appendChild(el("span", "chip", "غير منشور"));
-      $("relApkLink").classList.add("hidden");
-      $("relStoreLink").classList.add("hidden");
-      $("relWithdrawBtn").disabled = true;
-      return;
-    }
-    $("relWithdrawBtn").disabled = false;
-    badges.appendChild(el("span", "chip ok", "android"));
-    badges.appendChild(el("span", "chip " + (r.force ? "danger" : "warn"), r.force ? "إجباري" : "اختياري"));
-    if (r.minSupportedVersionCode > 0) {
-      badges.appendChild(el("span", "chip warn", "أدنى مدعوم: " + r.minSupportedVersionCode));
-    }
-    kvRow(dl, "الإصدار", r.latestVersionName + " (كود " + r.latestVersionCode + ")");
-    kvRow(dl, "أدنى إصدار مدعوم", String(r.minSupportedVersionCode));
-    kvRow(dl, "النوع", r.force ? "إجباري (لا يمكن تجاهله)" : "اختياري (يمكن التأجيل)");
-    kvRow(dl, "نُشر", fmtDate(r.publishedAt));
-    kvRow(dl, "آخر تعديل", fmtDate(r.updatedAt));
-    kvRow(dl, "بواسطة", r.updatedBy || "—");
-    const apk = $("relApkLink");
-    if (r.apkUrl) { apk.href = r.apkUrl; apk.classList.remove("hidden"); } else apk.classList.add("hidden");
-    const store = $("relStoreLink");
-    if (r.storeUrl) { store.href = r.storeUrl; store.classList.remove("hidden"); } else store.classList.add("hidden");
-    // Do not clobber unsaved edits when the card refreshes.
-    if (!$("relName").value && !$("relCode").value) fillReleaseForm(r);
-  }
-  async function loadReleaseStats() {
-    const s = await api("/admin-panel/releases/android/stats");
-    const box = $("relStats");
-    box.innerHTML = "";
-    if (s.latestVersionCode == null) {
-      $("relStatsState").textContent = "لا يوجد إصدار منشور لحساب التفاعل بعد.";
-      return;
-    }
-    const tiles = [
-      ["shown", "عُرض"],
-      ["tapped", "نقر"],
-      ["dismissed", "تجاهل"],
-      ["installed", "ثبّت"],
-    ];
-    for (const [key, label] of tiles) {
-      const k = el("div", "kpi");
-      k.appendChild(el("div", "n", fmtNum(s.counts ? s.counts[key] : 0)));
-      k.appendChild(el("div", "l", label));
-      box.appendChild(k);
-    }
-    const conv = el("div", "kpi highlight");
-    conv.appendChild(el("div", "n", s.tapThroughRate == null ? "—" : Math.round(s.tapThroughRate * 1000) / 10 + "%"));
-    conv.appendChild(el("div", "l", "نقر/عرض"));
-    box.appendChild(conv);
-    $("relStatsState").textContent =
-      "لكود الإصدار " + s.latestVersionCode +
-      (s.partial ? " • أرقام جزئية: بلغ أحد الاستعلامات حده الأقصى (" + s.capPerType + ")." : " • " + fmtDate(s.generatedAt));
-  }
-  async function loadReleaseHistory() {
-    const data = await api("/admin-panel/releases/android/history?limit=50");
-    const box = $("relHistory");
-    box.innerHTML = "";
-    const history = data && Array.isArray(data.history) ? data.history : [];
-    if (!history.length) box.appendChild(el("div", "empty", "لا تغييرات مسجلة بعد."));
-    for (const h of history) {
-      const item = el("div", "timeline-item" + (h.action === "release.withdraw" ? " withdraw" : ""));
-      item.appendChild(el("span", "timeline-dot"));
-      const grow = el("div", "grow");
-      grow.appendChild(el("div", null,
-        (HISTORY_LABELS[h.action] || h.action) + (h.changeSummary ? " — " + h.changeSummary : "")));
-      grow.appendChild(el("div", "t", fmtDate(h.createdAt) + " • " + (h.actorUid || "—")));
-      item.appendChild(grow);
-      box.appendChild(item);
-    }
-    $("relHistoryState").textContent = data && data.capped
-      ? "السجل مقتطع عند حد الاستعلام؛ قد توجد إدخالات أقدم."
-      : "";
-  }
-  $("relHistoryBtn").addEventListener("click", () => loadReleaseHistory().catch(showLoadError));
-  $("relAnnounce").addEventListener("change", () => {
-    $("relAnnounceFields").classList.toggle("hidden", !$("relAnnounce").checked);
-  });
-  $("relPublishBtn").addEventListener("click", async () => {
-    const btn = $("relPublishBtn");
-    const st = $("relState");
-    const latestVersionCode = parseInt($("relCode").value, 10);
-    const minSupportedVersionCode = parseInt($("relMin").value || "0", 10);
-    const body = {
-      latestVersionCode,
-      latestVersionName: $("relName").value.trim(),
-      minSupportedVersionCode,
-      apkUrl: $("relApk").value.trim(),
-      force: $("relModeForced").checked,
-    };
-    const storeUrl = $("relStore").value.trim();
-    if (storeUrl) body.storeUrl = storeUrl;
-    const titleAr = $("relTitle").value.trim();
-    if (titleAr) body.titleAr = titleAr;
-    const messageAr = $("relMsg").value.trim();
-    if (messageAr) body.messageAr = messageAr;
-    // The announce control is hidden without notifications.send; never send
-    // it on behalf of a role that does not hold the permission.
-    if ($("relAnnounce").checked && can("notifications.send")) {
-      body.announce = true;
-      const at = $("relAnnTitle").value.trim();
-      if (at) body.announceTitle = at;
-      const ab = $("relAnnBody").value.trim();
-      if (ab) body.announceBody = ab;
-    }
-    if (!body.latestVersionName || !body.apkUrl || !Number.isFinite(latestVersionCode)) {
-      toast("املأ اسم الإصدار وكوده ورابط الـ APK أولًا.", true);
-      return;
-    }
-    if (!Number.isFinite(minSupportedVersionCode) || minSupportedVersionCode < 0) {
-      toast("أدنى إصدار مدعوم يجب أن يكون صفرًا أو أكثر.", true);
-      return;
-    }
-    if (minSupportedVersionCode > latestVersionCode) {
-      toast("أدنى إصدار مدعوم لا يمكن أن يتجاوز كود الإصدار الجديد.", true);
-      return;
-    }
-    const summary = el("div");
-    summary.appendChild(el("div", null, "الإصدار: " + body.latestVersionName + " (كود " + latestVersionCode + ")"));
-    summary.appendChild(el("div", null, "النوع: " + (body.force ? "إجباري" : "اختياري") + " • أدنى مدعوم: " + minSupportedVersionCode));
-    if (body.announce) summary.appendChild(el("div", null, "سيُرسل إعلان تحديث لكل المستخدمين."));
-    if (!(await confirmAction("تأكيد نشر الإصدار", summary))) return;
-    btn.disabled = true;
-    st.textContent = "جارٍ النشر…";
+  async function sendChatReply(uid, input) {
+    const text = input.value.trim();
+    if (!text) { toast("اكتب رسالة أولًا.", true); return; }
     try {
-      await api("/admin/releases/android", { method: "PUT", body: JSON.stringify(body) });
-      st.textContent = "تم النشر.";
-      toast("تم نشر الإصدار.");
-      for (const id of ["relName", "relCode", "relMin", "relApk", "relStore", "relTitle", "relMsg", "relAnnTitle", "relAnnBody"]) {
-        $(id).value = "";
-      }
-      state.release = null;
-      await loadRelease().catch(() => {});
-      await loadReleaseStats().catch(() => {});
-      await loadReleaseHistory().catch(() => {});
-      await loadOverview().catch(() => {});
-    } catch (e) {
-      st.textContent = "";
-      if (e.message !== "unauthorized") toast("فشل النشر: " + e.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-  $("relWithdrawBtn").addEventListener("click", async () => {
-    const content = el("div");
-    content.appendChild(el("p", null,
-      "سحب التحديث يُبقي آخر إصدار منشورًا لكنه يزيل «إجباري» ويعيد أدنى إصدار مدعوم إلى 0، فلا يُمنع أحد من الاستخدام أو التحديث."));
-    content.appendChild(el("p", null,
-      "التطبيق يعيد فحص التحديث عند العودة إلى المقدمة (resume)، لذلك قد يستمر ظهور حوار التحديث — اختياريًا الآن — حتى يفتح المستخدم التطبيق من جديد."));
-    content.appendChild(el("p", "muted", "العملية تتطلب صلاحية كتابة الإصدارات وتُسجَّل في سجل التغييرات."));
-    if (!(await confirmAction("سحب التحديث", content))) return;
-    const btn = $("relWithdrawBtn");
-    btn.disabled = true;
-    try {
-      const updated = await api("/admin/releases/android/withdraw", { method: "POST" });
-      state.release = updated;
-      renderRelease();
-      fillReleaseForm(updated);
-      toast("تم سحب التحديث.");
-      await loadReleaseStats().catch(() => {});
-      await loadReleaseHistory().catch(() => {});
-      await loadOverview().catch(() => {});
-    } catch (e) {
-      if (e.message !== "unauthorized") toast("فشل السحب: " + e.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  // ── Remote Config ──────────────────────────────────────
-  async function loadConfig(force) {
-    if (state.config && !force) return;
-    state.config = await api("/admin-panel/config");
-    renderConfig();
-  }
-  function renderConfig() {
-    const c = state.config;
-    if (!c) return;
-    const p = c.parameters || {};
-    $("cfgUpdateCheck").checked = p.update_check_enabled === "true";
-    $("cfgFeedback").checked = p.feedback_enabled === "true";
-    $("cfgLiquidGlass").checked = p.liquid_glass_enabled === "true";
-    $("cfgMinVersion").value = p.min_supported_version_code ?? "0";
-    $("cfgSource").textContent = c.source === "remote_config"
-      ? "القيم الحالية من Remote Config المباشر."
-      : "تعذّر قراءة Remote Config — تُعرض القيم الافتراضية فقط، والحفظ سيفشل حتى تعود الخدمة.";
-    const tbody = $("cfgAllList");
-    tbody.innerHTML = "";
-    const raw = c.raw || {};
-    for (const key of Object.keys(p).sort()) {
-      const tr = document.createElement("tr");
-      const kd = document.createElement("td");
-      kd.appendChild(el("code", null, key));
-      tr.appendChild(kd);
-      tr.appendChild(el("td", "val", p[key]));
-      const sd = document.createElement("td");
-      sd.appendChild(el("span", "chip" + (key in raw ? " ok" : ""), key in raw ? "Remote Config" : "افتراضي"));
-      tr.appendChild(sd);
-      tbody.appendChild(tr);
-    }
-  }
-  $("cfgSaveBtn").addEventListener("click", async () => {
-    const min = parseInt($("cfgMinVersion").value, 10);
-    if (!Number.isFinite(min) || min < 0) {
-      toast("أدنى إصدار مدعوم يجب أن يكون عددًا صحيحًا غير سالب.", true);
-      return;
-    }
-    const parameters = {
-      update_check_enabled: $("cfgUpdateCheck").checked ? "true" : "false",
-      feedback_enabled: $("cfgFeedback").checked ? "true" : "false",
-      liquid_glass_enabled: $("cfgLiquidGlass").checked ? "true" : "false",
-      min_supported_version_code: String(min),
-    };
-    const btn = $("cfgSaveBtn");
-    const st = $("cfgState");
-    btn.disabled = true;
-    st.textContent = "جارٍ الحفظ…";
-    try {
-      const res = await api("/admin-panel/config", { method: "PUT", body: JSON.stringify({ parameters }) });
-      st.textContent = res.changed && res.changed.length ? "تم حفظ " + res.changed.length + " تغيير." : "لا تغييرات.";
-      toast("تم حفظ ميزات التطبيق.");
-      state.config = null;
-      await loadConfig(true);
-    } catch (e) {
-      st.textContent = "";
-      if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  // Generic key/value editor: stage locally, publish all at once.
-  function renderPendingConfig() {
-    const box = $("cfgGenericList");
-    box.innerHTML = "";
-    const keys = Object.keys(state.pendingConfig);
-    if (!keys.length) box.appendChild(el("p", "muted", "لا مفاتيح مضافة بعد."));
-    for (const key of keys) {
-      const row = el("div", "pending-row");
-      row.appendChild(el("code", null, key));
-      row.appendChild(el("span", "val", state.pendingConfig[key]));
-      const del = el("button", null, "حذف");
-      del.type = "button";
-      del.addEventListener("click", () => {
-        delete state.pendingConfig[key];
-        renderPendingConfig();
+      await api("/admin/threads/" + encodeURIComponent(uid) + "/messages", {
+        method: "POST",
+        body: JSON.stringify({ text, clientId: crypto.randomUUID() }),
       });
-      row.appendChild(del);
-      box.appendChild(row);
-    }
-    $("cfgGenericSaveBtn").disabled = keys.length === 0;
-  }
-  $("cfgGenericAddBtn").addEventListener("click", () => {
-    const key = $("cfgGenericKey").value.trim();
-    const value = $("cfgGenericValue").value;
-    if (!/^[A-Za-z][A-Za-z0-9_]{0,127}$/.test(key)) {
-      toast("المفتاح: أحرف وأرقام وشرطة سفلية، ويبدأ بحرف.", true);
-      return;
-    }
-    if (!value.length) {
-      toast("اكتب قيمة للمفتاح.", true);
-      return;
-    }
-    state.pendingConfig[key] = value;
-    $("cfgGenericKey").value = "";
-    $("cfgGenericValue").value = "";
-    renderPendingConfig();
-  });
-  $("cfgGenericSaveBtn").addEventListener("click", async () => {
-    const parameters = { ...state.pendingConfig };
-    if (!Object.keys(parameters).length) return;
-    const btn = $("cfgGenericSaveBtn");
-    const st = $("cfgGenericState");
-    btn.disabled = true;
-    st.textContent = "جارٍ الحفظ…";
-    try {
-      const res = await api("/admin-panel/config", { method: "PUT", body: JSON.stringify({ parameters }) });
-      st.textContent = "تم حفظ " + (res.changed ? res.changed.length : 0) + " تغيير.";
-      toast("تم حفظ المعاملات.");
-      state.pendingConfig = {};
-      renderPendingConfig();
-      state.config = null;
-      await loadConfig(true);
+      input.value = "";
+      await openChat(uid);
     } catch (e) {
-      st.textContent = "";
-      if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
-    } finally {
-      btn.disabled = false;
-    }
-  });
-
-  // ── Refresh everything ─────────────────────────────────
-  async function refreshAll() {
-    try {
-      await loadOverview().catch(() => {});
-      await loadStats().catch(() => {});
-      if (can("feedback.read")) {
-        await loadList(true);
-        if (state.selectedId) await openDetail(state.selectedId);
-      }
-      state.config = null;
-      state.release = null;
-      if (state.activeTab === "config") await loadConfig(true);
-      if (state.activeTab === "updates") {
-        await loadRelease();
-        await loadReleaseStats().catch(() => {});
-        await loadReleaseHistory().catch(() => {});
-      }
-      if (state.activeTab === "notifications") await loadNotifications().catch(() => {});
-    } catch (e) {
-      if (e.message !== "unauthorized") toast("تعذّر التحديث: " + e.message, true);
+      if (e.message !== "unauthorized") toast("فشل الإرسال: " + e.message, true);
     }
   }
-  $("refreshBtn").addEventListener("click", refreshAll);
 
-  // Initial static rendering.
-  renderAnnPreview();
-  renderPendingConfig();
+  async function setChatStatus(uid, status) {
+    const ok = await confirmAction(
+      status === "blocked" ? "حظر المحادثة" : "إغلاق المحادثة",
+      status === "blocked" ? "لن يستطيع المستخدم إرسال رسائل جديدة." : "تُغلق المحادثة لكن المستخدم يستطيع فتحها برسالة جديدة.",
+    );
+    if (!ok) return;
+    try {
+      await api("/admin/threads/" + encodeURIComponent(uid), { method: "PATCH", body: JSON.stringify({ status }) });
+      toast("تم التحديث.");
+      await openChat(uid);
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
+    }
+  }
 
-  // Boot: restore a persisted Firebase (Google) session when one exists.
+  // ── releases ────────────────────────────────────────────────────────
+  async function renderReleases() {
+    const root = $("s-releases");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "الإصدارات" }),
+        h("div", { class: "sub", text: "أندرويد · قناة الإنتاج" }))));
+    const rel = await api("/admin/releases/android");
+    state.release = rel;
+    const canWrite = can("release.write");
+
+    root.append(h("div", { class: "card", style: "margin-bottom:14px" },
+      h("div", { class: "card-h" }, h("h3", { text: "المنشور الآن" }),
+        h("div", { class: "r" }, chip(rel ? "منشور" : "لا يوجد إصدار", rel ? "acc" : "warn"))),
+      h("div", { class: "pad" },
+        rel
+          ? h("div", {},
+              h("div", { class: "grid k3", style: "margin-bottom:12px" },
+                [["الإصدار", rel.latestVersionName + " (" + rel.latestVersionCode + ")"],
+                 ["أدنى مدعوم", String(rel.minSupportedVersionCode)],
+                 ["النوع", rel.force ? "إجباري" : "اختياري"]].map(([k, v]) =>
+                  h("div", {}, h("div", { class: "tiny", text: k }), h("div", { class: "mono", text: v })))),
+              h("div", { class: "tiny", text: "الرابط" }),
+              h("div", { class: "mono", style: "word-break:break-all", text: rel.apkUrl }),
+              h("div", { class: "tiny", style: "margin-top:8px", text: "نُشر " + fmtDate(rel.publishedAt) + " · آخر تعديل " + fmtDate(rel.updatedAt) }),
+              canWrite ? h("div", { class: "row", style: "margin-top:14px" },
+                h("button", { class: "btn sm danger", text: "سحب من النشر", onClick: unpublishRelease }),
+                h("button", { class: "btn sm", text: "إيقاف الإجبار", onClick: withdrawRelease })) : null)
+          : h("div", { class: "tiny", text: "لا يوجد إصدار منشور. التطبيق لا يطلب أي تحديث." }))));
+
+    if (canWrite) {
+      const f = {
+        name: h("input", { placeholder: "1.2.0" }),
+        code: h("input", { placeholder: "12", type: "number" }),
+        min: h("input", { value: "0", type: "number" }),
+        apk: h("input", { placeholder: "https://…/app-release.apk" }),
+        store: h("input", { placeholder: "رابط المتجر (اختياري)" }),
+        title: h("input", { placeholder: "عنوان التحديث داخل التطبيق" }),
+        message: h("textarea", { placeholder: "رسالة التحديث" }),
+        force: h("input", { type: "checkbox" }),
+      };
+      root.append(h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "نشر إصدار" }),
+          h("div", { class: "r" }, chip("يجب أن ينتهي الرابط بـ .apk", "mut"))),
+        h("div", { class: "pad" },
+          h("div", { class: "grid k2" },
+            h("label", { class: "field" }, h("span", { text: "اسم الإصدار" }), f.name),
+            h("label", { class: "field" }, h("span", { text: "كود الإصدار" }), f.code)),
+          h("label", { class: "field" }, h("span", { text: "رابط الـAPK" }), f.apk),
+          h("div", { class: "grid k2" },
+            h("label", { class: "field" }, h("span", { text: "أدنى إصدار مدعوم" }), f.min),
+            h("label", { class: "field" }, h("span", { text: "رابط المتجر" }), f.store)),
+          h("label", { class: "field" }, h("span", { text: "عنوان التحديث" }), f.title),
+          h("label", { class: "field" }, h("span", { text: "رسالة التحديث" }), f.message),
+          h("label", { class: "row", style: "margin-bottom:12px" }, f.force, h("span", { class: "tiny", text: "تحديث إجباري" })),
+          h("button", { class: "btn pri", text: "نشر", onClick: async () => {
+            const body = {
+              latestVersionName: f.name.value.trim(),
+              latestVersionCode: Number(f.code.value),
+              minSupportedVersionCode: Number(f.min.value || 0),
+              apkUrl: f.apk.value.trim(),
+              force: f.force.checked,
+            };
+            if (f.store.value.trim()) body.storeUrl = f.store.value.trim();
+            if (f.title.value.trim()) body.titleAr = f.title.value.trim();
+            if (f.message.value.trim()) body.messageAr = f.message.value.trim();
+            if (!body.latestVersionName || !Number.isFinite(body.latestVersionCode) || !body.apkUrl) {
+              toast("املأ الاسم والكود والرابط.", true); return;
+            }
+            const ok = await confirmAction("تأكيد النشر", body.latestVersionName + " (" + body.latestVersionCode + ")\n" + body.apkUrl);
+            if (!ok) return;
+            try {
+              await api("/admin/releases/android", { method: "PUT", body: JSON.stringify(body) });
+              toast("تم النشر.");
+              await renderReleases();
+            } catch (e) {
+              if (e.message !== "unauthorized") toast("فشل النشر: " + e.message, true);
+            }
+          } }))));
+    }
+
+    const [stats, history] = await Promise.all([
+      api("/admin-panel/releases/android/stats").catch(() => null),
+      api("/admin-panel/releases/android/history?limit=20").catch(() => null),
+    ]);
+    const cards = h("div", { class: "grid k2", style: "margin-top:14px" });
+    if (stats) {
+      cards.append(h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "تفاعل الإصدار" }),
+          h("div", { class: "r" }, stats.partial ? chip("أرقام جزئية", "warn") : null)),
+        h("div", { class: "pad" },
+          h("div", { class: "grid k4" },
+            ["shown", "tapped", "dismissed", "installed"].map((k) =>
+              h("div", {}, h("div", { class: "tiny", text: { shown: "عُرض", tapped: "نقر", dismissed: "تجاهل", installed: "ثبّت" }[k] }),
+                h("div", { class: "mono", style: "font-size:18px", text: fmtNum((stats.counts || {})[k] || 0) })))),
+          h("div", { class: "tiny", style: "margin-top:10px",
+            text: stats.tapThroughRate == null ? "لا بيانات بعد." : "نسبة النقر للعرض: " + Math.round(stats.tapThroughRate * 1000) / 10 + "%" }))));
+    }
+    if (history) {
+      cards.append(h("div", { class: "card" },
+        h("div", { class: "card-h" }, h("h3", { text: "سجل التغييرات" })),
+        h("div", { class: "pad col" },
+          (history.history || []).length
+            ? history.history.map((x) => h("div", { class: "row", style: "align-items:flex-start" },
+                chip(HISTORY_LABELS[x.action] || x.action, "mut"),
+                h("div", {}, h("div", { style: "font-size:12.5px", text: x.changeSummary || "" }),
+                  h("div", { class: "tiny", text: fmtDate(x.createdAt) }))))
+            : h("div", { class: "tiny", text: "لا تغييرات مسجلة." }))));
+    }
+    root.append(cards);
+  }
+
+  async function unpublishRelease() {
+    const ok = await confirmAction("سحب الإصدار من النشر",
+      "سيُحذف الإصدار المنشور، ولن يرى التطبيق أي تحديث حتى تنشر إصدارًا جديدًا. السجل يبقى في سجل التغييرات.");
+    if (!ok) return;
+    try {
+      await api("/admin/releases/android/unpublish", { method: "POST", body: "{}" });
+      toast("تم سحب الإصدار.");
+      await renderReleases();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
+    }
+  }
+
+  async function withdrawRelease() {
+    const ok = await confirmAction("إيقاف الإجبار",
+      "يبقى الإصدار منشورًا لكن يتوقف إجباره على التحديث. استخدم «سحب من النشر» لإزالته بالكامل.");
+    if (!ok) return;
+    try {
+      await api("/admin/releases/android/withdraw", { method: "POST", body: "{}" });
+      toast("تم إيقاف الإجبار.");
+      await renderReleases();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل: " + e.message, true);
+    }
+  }
+
+  // ── notifications ───────────────────────────────────────────────────
+  async function renderNotifications() {
+    const root = $("s-notifications");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "الإشعارات" }),
+        h("div", { class: "sub", text: "إشعار داخل التطبيق يوصل لكل مستخدمي التطبيق" }))));
+    const title = h("input", { placeholder: "عنوان الإشعار" });
+    const body = h("textarea", { placeholder: "نص الإشعار" });
+    const kind = h("select", {}, Object.entries(KIND_LABELS).filter(([k]) => k !== "chat_reply")
+      .map(([v, l]) => h("option", { value: v, text: l })));
+    const route = h("select", {}, h("option", { value: "", text: "بدون وجهة" }),
+      Object.entries(ROUTE_LABELS).map(([v, l]) => h("option", { value: v, text: l })));
+    const target = h("input", { placeholder: "uid مستخدم محدد (اختياري)" });
+    const expiry = h("input", { type: "number", placeholder: "أيام", min: "1" });
+
+    root.append(h("div", { class: "card", style: "margin-bottom:14px" },
+      h("div", { class: "card-h" }, h("h3", { text: "إشعار جديد" }),
+        h("div", { class: "r" }, chip(can("notifications.send") ? "جاهز للإرسال" : "قراءة فقط", can("notifications.send") ? "acc" : "mut"))),
+      h("div", { class: "pad" },
+        h("label", { class: "field" }, h("span", { text: "العنوان" }), title),
+        h("label", { class: "field" }, h("span", { text: "النص" }), body),
+        h("div", { class: "grid k3" },
+          h("label", { class: "field" }, h("span", { text: "النوع" }), kind),
+          h("label", { class: "field" }, h("span", { text: "الوجهة" }), route),
+          h("label", { class: "field" }, h("span", { text: "ينتهي بعد (أيام)" }), expiry)),
+        h("label", { class: "field" }, h("span", { text: "مستخدم واحد فقط (اختياري)" }), target),
+        h("button", { class: "btn pri", text: "إرسال", disabled: !can("notifications.send"), onClick: async () => {
+          const payload = { title: title.value.trim(), body: body.value.trim(), kind: kind.value };
+          if (route.value) payload.route = route.value;
+          if (target.value.trim()) payload.targetUid = target.value.trim();
+          if (expiry.value) payload.expiresInDays = Number(expiry.value);
+          if (!payload.title || !payload.body) { toast("العنوان والنص مطلوبان.", true); return; }
+          const ok = await confirmAction("تأكيد الإرسال", payload.title + "\n" + (payload.targetUid ? "إلى مستخدم واحد" : "إلى كل المستخدمين"));
+          if (!ok) return;
+          try {
+            await api("/admin/notifications/send", { method: "POST", body: JSON.stringify(payload) });
+            toast("تم الإرسال.");
+            await renderNotifications();
+          } catch (e) {
+            if (e.message !== "unauthorized") toast("فشل الإرسال: " + e.message, true);
+          }
+        } }))));
+
+    const data = await api("/admin-panel/notifications?limit=50").catch(() => null);
+    const rows = (data && data.notifications) || [];
+    const card = h("div", { class: "card" },
+      h("div", { class: "card-h" }, h("h3", { text: "المُرسَل" }),
+        h("div", { class: "r" }, data && data.capped ? chip("مقتطعة", "warn") : null)));
+    if (!rows.length) card.append(h("div", { class: "empty", text: "لا إشعارات مرسلة." }));
+    else {
+      card.append(h("table", {},
+        h("thead", {}, h("tr", {}, ["العنوان", "النوع", "الوجهة", "أُرسل", "قراءات"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, rows.map((n) => h("tr", {},
+          h("td", {}, h("div", { style: "font-size:12.5px", text: n.title || "—" }), h("div", { class: "tiny", text: (n.body || "").slice(0, 70) })),
+          h("td", {}, chip(KIND_LABELS[n.kind] || n.kind || "—", "mut")),
+          h("td", { class: "tiny", text: n.targetUid ? "مستخدم واحد" : (ROUTE_LABELS[n.route] || "الكل") }),
+          h("td", { class: "tiny", text: fmtDate(n.createdAt) }),
+          h("td", { class: "mono", text: fmtNum(n.readCount || 0) }))))));
+    }
+    root.append(card);
+  }
+
+  // ── config ──────────────────────────────────────────────────────────
+  async function renderConfig() {
+    const root = $("s-config");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "ميزات التطبيق" }),
+        h("div", { class: "sub", text: "تُقرأ من Remote Config على الجهاز" }))));
+    const cfg = await api("/admin-panel/config");
+    state.config = cfg;
+    const params = cfg.parameters || {};
+    const raw = cfg.raw || {};
+    const inputs = {};
+
+    const rows = Object.keys(params).sort().map((key) => {
+      const value = String(params[key]);
+      const isBool = value === "true" || value === "false";
+      const input = isBool
+        ? h("input", { type: "checkbox", checked: value === "true" })
+        : h("input", { value, style: "width:100%;max-width:280px" });
+      inputs[key] = { input, isBool };
+      return h("tr", {},
+        h("td", {}, h("span", { class: "mono", text: key })),
+        h("td", {}, input),
+        h("td", {}, chip(key in raw ? "Remote Config" : "افتراضي", key in raw ? "acc" : "mut")));
+    });
+
+    root.append(h("div", { class: "card" },
+      h("div", { class: "card-h" }, h("h3", { text: "المفاتيح" }),
+        h("div", { class: "r" }, chip(cfg.source === "remote_config" ? "متصل" : "قيم افتراضية فقط", cfg.source === "remote_config" ? "acc" : "warn"))),
+      h("table", { class: "cfg" },
+        h("thead", {}, h("tr", {}, ["المفتاح", "القيمة", "المصدر"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, rows)),
+      h("div", { class: "pad" },
+        h("button", { class: "btn pri", text: "حفظ التغييرات", disabled: !can("config.update"), onClick: async () => {
+          const next = {};
+          for (const [key, { input, isBool }] of Object.entries(inputs)) {
+            next[key] = isBool ? (input.checked ? "true" : "false") : input.value;
+          }
+          const changed = Object.keys(next).filter((k) => next[k] !== String(params[k]));
+          if (!changed.length) { toast("لا تغييرات."); return; }
+          const ok = await confirmAction("حفظ الميزات", "سيتغير: " + changed.join(", "));
+          if (!ok) return;
+          try {
+            const res = await api("/admin-panel/config", { method: "PUT", body: JSON.stringify({ parameters: next }) });
+            toast("تم الحفظ (" + ((res && res.changed && res.changed.length) || changed.length) + " تغيير).");
+            await renderConfig();
+          } catch (e) {
+            if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
+          }
+        } }))));
+  }
+
+  // ── team + devices ──────────────────────────────────────────────────
+  async function renderTeam() {
+    const root = $("s-team");
+    root.innerHTML = "";
+    root.append(h("div", { class: "head" },
+      h("div", {}, h("div", { class: "h1", text: "الفريق والأجهزة" }),
+        h("div", { class: "sub", text: "من يستطيع الدخول، وعلى أي جهاز" }))));
+    const [admins, devices, invitations] = await Promise.all([
+      api("/admin/admins").catch(() => []),
+      api("/admin/devices").catch(() => []),
+      api("/admin/invitations").catch(() => []),
+    ]);
+    const adminList = Array.isArray(admins) ? admins : [];
+    const deviceList = Array.isArray(devices) ? devices : [];
+    const invList = Array.isArray(invitations) ? invitations : [];
+
+    const adminCard = h("div", { class: "card" },
+      h("div", { class: "card-h" }, h("h3", { text: "الأعضاء" }), h("div", { class: "r" }, chip(String(adminList.length), "mut"))));
+    if (!adminList.length) adminCard.append(h("div", { class: "empty", text: "لا أعضاء." }));
+    else adminCard.append(h("table", {},
+      h("thead", {}, h("tr", {}, ["العضو", "الدور", "الحالة"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, adminList.map((a) => h("tr", {},
+        h("td", { class: "mono", text: a.uid || a.email || "—" }),
+        h("td", { class: "tiny", text: a.roleTemplate || "—" }),
+        h("td", {}, chip(a.status === "active" ? "نشط" : (a.status || "—"), a.status === "active" ? "acc" : "mut")))))));
+
+    const devCard = h("div", { class: "card" },
+      h("div", { class: "card-h" }, h("h3", { text: "أجهزة الأدمن" }), h("div", { class: "r" }, chip(String(deviceList.length), "mut"))));
+    if (!deviceList.length) devCard.append(h("div", { class: "empty", text: "لا أجهزة مسجلة." }));
+    else devCard.append(h("table", {},
+      h("thead", {}, h("tr", {}, ["الجهاز", "المستخدم", "آخر تحديث"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, deviceList.map((d) => h("tr", {},
+        h("td", { class: "mono", text: (d.deviceId || "—").slice(0, 16) }),
+        h("td", { class: "mono", text: d.uid || "—" }),
+        h("td", { class: "tiny", text: fmtDate(d.updatedAt || d.createdAt) }))))));
+
+    const invCard = h("div", { class: "card" },
+      h("div", { class: "card-h" }, h("h3", { text: "الدعوات" }), h("div", { class: "r" }, chip(String(invList.length), "mut"))));
+    if (!invList.length) invCard.append(h("div", { class: "empty", text: "لا دعوات." }));
+    else invCard.append(h("table", {},
+      h("thead", {}, h("tr", {}, ["البريد", "الدور", "الحالة", "تنتهي"].map((t) => h("th", { text: t })))),
+      h("tbody", {}, invList.map((i) => h("tr", {},
+        h("td", { class: "mono", text: i.email || "—" }),
+        h("td", { class: "tiny", text: i.roleTemplate || "—" }),
+        h("td", {}, chip(i.status || "—", "mut")),
+        h("td", { class: "tiny", text: fmtDate(i.expiresAt) }))))));
+
+    root.append(h("div", { class: "grid k2" }, adminCard, devCard), h("div", { style: "margin-top:14px" }, invCard));
+  }
+
+  // ── render map + boot ───────────────────────────────────────────────
+  const RENDER = {
+    overview: renderOverview,
+    feedback: renderFeedback,
+    chats: renderChats,
+    releases: renderReleases,
+    notifications: renderNotifications,
+    config: renderConfig,
+    team: renderTeam,
+  };
+
+  $("googleBtn").addEventListener("click", signIn);
+  $("refreshBtn").addEventListener("click", () => { if (state.tab) activate(state.tab); });
+  $("menuBtn").addEventListener("click", () => {
+    const side = sideEl();
+    if (!side) return;
+    const open = side.classList.toggle("open");
+    $("scrim").classList.toggle("on", open);
+    $("menuBtn").setAttribute("aria-expanded", open ? "true" : "false");
+  });
+  $("scrim").addEventListener("click", closeMenu);
+  $("logoutBtn").addEventListener("click", async () => {
+    state.user = null;
+    state.perms = null;
+    try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
+    showGate("تم تسجيل الخروج.");
+  });
+  $("themeBtn").addEventListener("click", () => {
+    applyTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+  });
+
+  applyTheme(localStorage.getItem("alfurkan_theme") || "dark");
+  $("apiBase").value = state.apiBase;
+
   (async () => {
     try {
       if (window.firebase && !firebase.apps.length) {
-        const cfgRes = await fetch(state.apiBase.replace(/\/$/, "") + "/admin-panel/public-config");
-        const cfg = await cfgRes.json();
-        if (cfg.firebaseWeb && cfg.firebaseWeb.apiKey) {
-          firebase.initializeApp(cfg.firebaseWeb);
-        }
+        const cfg = await loadPublicConfig();
+        if (cfg.firebaseWeb && cfg.firebaseWeb.apiKey) firebase.initializeApp(cfg.firebaseWeb);
       }
       if (window.firebase && firebase.apps.length) {
         const user = await new Promise((resolve) => {
           const unsub = firebase.auth().onAuthStateChanged((u) => { unsub(); resolve(u); });
           setTimeout(() => resolve(null), 1500);
         });
-        if (user) {
-          state.googleUser = user;
-          showApp();
-          await loadMe();
-          await refreshAll();
-          return;
-        }
+        if (user) { state.user = user; await enterApp(); return; }
       }
-    } catch (_) {}
+    } catch (_) { /* fall through to the gate */ }
     showGate();
   })();
 })();

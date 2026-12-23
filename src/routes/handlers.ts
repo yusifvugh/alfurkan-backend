@@ -27,6 +27,7 @@ import {
   getReleaseRecord,
   isReleasePlatform,
   listReleaseHistory,
+  unpublishRelease,
   updateRelease,
   withdrawRelease,
 } from "../services/releaseService.js";
@@ -55,6 +56,19 @@ import {
   NOTIFICATION_ROUTES,
 } from "../services/notificationService.js";
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
+import {
+  appendMessage as appendThreadMessage,
+  assertTextOnly,
+  deleteThread,
+  getThread,
+  isMultipart,
+  listMessages as listThreadMessages,
+  listThreads,
+  markRead as markThreadRead,
+  sanitizeText,
+  setThreadStatus,
+  threadStats,
+} from "../services/threadService.js";
 import { respondWith } from "../http/respond.js";
 import { createHash, randomUUID } from "node:crypto";
 import { AppError, badRequest, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
@@ -266,7 +280,11 @@ const releaseBody = z.object({
 });
 
 async function publicReleaseHandler(ctx: Ctx) {
-  return getRelease(ctx.deps.store, ctx.params["platform"]!);
+  const release = await getRelease(ctx.deps.store, ctx.params["platform"]!);
+  // 404, not 200 null: "no release" is a state the app already handles (it
+  // treats any non-2xx as "no update"), and a null body is not a contract.
+  if (!release) throw notFound("No release published");
+  return release;
 }
 
 async function adminReleaseHandler(ctx: Ctx) {
@@ -290,6 +308,7 @@ async function updateReleaseHandler(ctx: Ctx) {
     platform,
     body,
     ctx.requestId,
+    (ctx.deps.config.RELEASE_APK_HOSTS ?? "").split(","),
   );
   if (body.announce) {
     await sendNotification(ctx.deps.store, ctx.deps.pushSender, {
@@ -387,6 +406,15 @@ async function releaseEventHandler(ctx: Ctx) {
 
 async function withdrawReleaseHandler(ctx: Ctx) {
   return withdrawRelease(
+    ctx.deps.store,
+    ctx.identity,
+    ctx.params["platform"]!,
+    ctx.requestId,
+  );
+}
+
+async function unpublishReleaseHandler(ctx: Ctx) {
+  return unpublishRelease(
     ctx.deps.store,
     ctx.identity,
     ctx.params["platform"]!,
@@ -789,6 +817,171 @@ async function submitFeedbackHandler(ctx: Ctx) {
   return respondWith(202, result);
 }
 
+
+// ── Chat with the developer ────────────────────────────────────────────────
+// One conversation per Firebase uid. The app and the site both sign in
+// anonymously, so both use these same four routes; the console uses the
+// /admin/threads ones. Text only is enforced here, not in the clients.
+
+const threadMessageBody = z.object({
+  text: z.string().min(1).max(4000),
+  clientId: safeId(64),
+  surface: z.enum(["app", "web"]).optional(),
+});
+
+const threadQuery = z.object({
+  after: nonEmpty(40).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+const threadListQuery = z.object({
+  cursor: nonEmpty(40).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  status: z.enum(["open", "closed", "blocked"]).optional(),
+});
+
+const threadStatusBody = z.object({ status: z.enum(["open", "closed", "blocked"]) });
+
+function assertJsonText(ctx: Ctx): void {
+  if (isMultipart(ctx.headers["content-type"])) {
+    throw new AppError("unsupported_media", "Only JSON text messages are accepted");
+  }
+}
+
+async function threadSendHandler(ctx: Ctx) {
+  assertJsonText(ctx);
+  const body = parse(threadMessageBody, ctx.body);
+  const text = sanitizeText(body.text);
+  assertTextOnly(text);
+  const ipHash = createHash("sha256")
+    .update(clientIp(ctx.headers))
+    .digest("hex")
+    .slice(0, 32);
+  await rateConsume(
+    ctx.deps.store,
+    rateKey(["thread", ctx.identity.uid]),
+    ctx.deps.config.RATE_LIMIT_THREAD_PER_HOUR,
+    HOUR_MS,
+  );
+  await rateConsume(
+    ctx.deps.store,
+    rateKey(["thread_day", ctx.identity.uid]),
+    ctx.deps.config.RATE_LIMIT_THREAD_PER_DAY,
+    24 * HOUR_MS,
+  );
+  await rateConsume(
+    ctx.deps.store,
+    rateKey(["thread_ip", ipHash]),
+    ctx.deps.config.RATE_LIMIT_THREAD_IP_PER_HOUR,
+    HOUR_MS,
+  );
+  const result = await appendThreadMessage(
+    ctx.deps.store,
+    ctx.identity.uid,
+    "user",
+    text,
+    body.clientId,
+    body.surface ?? "app",
+  );
+  return { thread: result.thread, message: result.message, created: result.created };
+}
+
+async function threadGetHandler(ctx: Ctx) {
+  const q = parse(threadQuery, queryOf(ctx));
+  const thread = await getThread(ctx.deps.store, ctx.identity.uid);
+  const messages = thread
+    ? await listThreadMessages(ctx.deps.store, ctx.identity.uid, q.after, q.limit ?? 50)
+    : [];
+  return {
+    thread: thread ?? null,
+    messages,
+    unread: thread?.unreadForUser ?? 0,
+  };
+}
+
+async function threadReadHandler(ctx: Ctx) {
+  const thread = await getThread(ctx.deps.store, ctx.identity.uid);
+  if (!thread) return { thread: null, unread: 0 };
+  const next = await markThreadRead(ctx.deps.store, ctx.identity.uid, "user");
+  return { thread: next, unread: 0 };
+}
+
+async function threadDeleteHandler(ctx: Ctx) {
+  await deleteThread(ctx.deps.store, ctx.identity.uid);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "chat.delete",
+    targetType: "thread",
+    targetId: ctx.identity.uid,
+    requestId: ctx.requestId,
+    changeSummary: "user deleted their conversation",
+  });
+  return respondWith(204, undefined);
+}
+
+async function adminThreadsHandler(ctx: Ctx) {
+  const q = parse(threadListQuery, queryOf(ctx));
+  const result = await listThreads(ctx.deps.store, {
+    cursor: q.cursor,
+    limit: q.limit ?? 50,
+    status: q.status,
+  });
+  return result;
+}
+
+async function adminThreadStatsHandler(ctx: Ctx) {
+  return threadStats(ctx.deps.store);
+}
+
+async function adminThreadHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const q = parse(threadQuery, queryOf(ctx));
+  const thread = await getThread(ctx.deps.store, uid);
+  if (!thread) throw notFound("Thread not found");
+  const messages = await listThreadMessages(ctx.deps.store, uid, q.after, q.limit ?? 50);
+  return { thread, messages };
+}
+
+async function adminThreadReplyHandler(ctx: Ctx) {
+  assertJsonText(ctx);
+  const uid = ctx.params["uid"]!;
+  const body = parse(threadMessageBody, ctx.body);
+  const text = sanitizeText(body.text);
+  assertTextOnly(text);
+  const result = await appendThreadMessage(
+    ctx.deps.store,
+    uid,
+    "dev",
+    text,
+    body.clientId,
+    "app",
+  );
+  if (result.created) {
+    // One push per reply, to that user's devices only. A failed push must not
+    // fail the reply: the message is already stored and the app polls.
+    await sendNotification(ctx.deps.store, ctx.deps.pushSender, {
+      title: "رسالة من مطوّر الفُرقان",
+      body: text.replace(/\s+/g, " ").slice(0, 120),
+      kind: "chat_reply",
+      route: "chat",
+      targetUid: uid,
+    }).catch(() => undefined);
+  }
+  return { thread: result.thread, message: result.message, created: result.created };
+}
+
+async function adminThreadReadHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const next = await markThreadRead(ctx.deps.store, uid, "dev");
+  return { thread: next };
+}
+
+async function adminThreadStatusHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const body = parse(threadStatusBody, ctx.body);
+  return setThreadStatus(ctx.deps.store, ctx.identity, uid, body.status, ctx.requestId);
+}
+
 export function buildRoutes(): Route[] {
   return [
     { method: "POST", pattern: "/admin/auth/google", policy: "authenticated", handler: googleAuthHandler },
@@ -808,6 +1001,15 @@ export function buildRoutes(): Route[] {
     { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: adminReleaseHandler },
     // Retraction keeps the record but clears force + minSupportedVersionCode.
     { method: "POST", pattern: "/admin/releases/{platform}/withdraw", policy: "active_admin", permission: "release.write", handler: withdrawReleaseHandler },
+    { method: "POST", pattern: "/admin/releases/{platform}/unpublish", policy: "active_admin", permission: "release.write", handler: unpublishReleaseHandler },
+    // Chat with the developer: the console side. "stats" is registered before
+    // the {uid} route so it is never read as a uid.
+    { method: "GET", pattern: "/admin/threads/stats", policy: "active_admin", permission: "chat.read", handler: adminThreadStatsHandler },
+    { method: "GET", pattern: "/admin/threads", policy: "active_admin", permission: "chat.read", handler: adminThreadsHandler },
+    { method: "GET", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.read", handler: adminThreadHandler },
+    { method: "POST", pattern: "/admin/threads/{uid}/messages", policy: "active_admin", permission: "chat.write", handler: adminThreadReplyHandler },
+    { method: "POST", pattern: "/admin/threads/{uid}/read", policy: "active_admin", permission: "chat.read", handler: adminThreadReadHandler },
+    { method: "PATCH", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.write", handler: adminThreadStatusHandler },
     { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
@@ -859,6 +1061,10 @@ export function buildFeedbackRoutes(): Route[] {
     { method: "GET", pattern: "/admin-panel/public-config", policy: "public", handler: publicConfigHandler },
     // Notification center + FCM device registration (same verified session
     // as feedback; anonymous accounts are first-class users here).
+    { method: "POST", pattern: "/me/thread/messages", policy: "authenticated", handler: threadSendHandler },
+    { method: "GET", pattern: "/me/thread", policy: "authenticated", handler: threadGetHandler },
+    { method: "POST", pattern: "/me/thread/read", policy: "authenticated", handler: threadReadHandler },
+    { method: "DELETE", pattern: "/me/thread", policy: "authenticated", handler: threadDeleteHandler },
     { method: "POST", pattern: "/me/devices", policy: "authenticated", handler: registerMyDeviceHandler },
     { method: "POST", pattern: "/me/devices/unregister", policy: "authenticated", handler: unregisterMyDeviceHandler },
     { method: "GET", pattern: "/me/notifications", policy: "authenticated", handler: myNotificationsHandler },

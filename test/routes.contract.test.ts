@@ -42,6 +42,7 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read" },
   { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write" },
   { method: "POST", pattern: "/admin/releases/{platform}/withdraw", policy: "active_admin", permission: "release.write" },
+  { method: "POST", pattern: "/admin/releases/{platform}/unpublish", policy: "active_admin", permission: "release.write" },
   // Static dashboard (public/admin.html) via developer Bearer session.
   { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read" },
   { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read" },
@@ -62,6 +63,18 @@ const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; per
   { method: "POST", pattern: "/admin/auth/google", policy: "authenticated" },
   { method: "GET", pattern: "/admin-panel/public-config", policy: "public" },
   { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send" },
+  // Chat with the developer: console side.
+  { method: "GET", pattern: "/admin/threads", policy: "active_admin", permission: "chat.read" },
+  { method: "GET", pattern: "/admin/threads/stats", policy: "active_admin", permission: "chat.read" },
+  { method: "GET", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.read" },
+  { method: "PATCH", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.write" },
+  { method: "POST", pattern: "/admin/threads/{uid}/messages", policy: "active_admin", permission: "chat.write" },
+  { method: "POST", pattern: "/admin/threads/{uid}/read", policy: "active_admin", permission: "chat.read" },
+  // Chat with the developer: user side (app + site, same anonymous identity).
+  { method: "GET", pattern: "/me/thread", policy: "authenticated" },
+  { method: "DELETE", pattern: "/me/thread", policy: "authenticated" },
+  { method: "POST", pattern: "/me/thread/messages", policy: "authenticated" },
+  { method: "POST", pattern: "/me/thread/read", policy: "authenticated" },
   { method: "POST", pattern: "/admin-panel/notifications/send", policy: "dashboard_token", permission: "notifications.send" },
 ];
 

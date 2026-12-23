@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { makeAppHandler } from "../src/routes/handlers.js";
-import { FakeTokenVerifier, makeDeps, verifiedToken, authHeaders, call } from "./fakes.js";
+import { FakeTokenVerifier, makeConfig, makeDeps, verifiedToken, authHeaders, call } from "./fakes.js";
 
 const body = {
   latestVersionCode: 2,
@@ -32,6 +32,7 @@ async function adminDeps(role = "owner") {
 describe("release endpoints", () => {
   it("public GET works without App Check (removed by product decision)", async () => {
     const deps = makeDeps();
+    await deps.store.set("app_releases/android", { ...body, platform: "android", publishedAt: "2026-01-01T00:00:00.000Z", updatedBy: "admin-1", updatedAt: "2026-01-01T00:00:00.000Z", storeUrl: "", titleAr: body.titleAr, messageAr: body.messageAr, force: false });
     const res = await call(makeAppHandler(deps), {
       method: "GET",
       url: "/releases/android",
@@ -41,13 +42,14 @@ describe("release endpoints", () => {
 
   it("public GET works with App Check only (no user token)", async () => {
     const deps = makeDeps();
+    await deps.store.set("app_releases/android", { ...body, platform: "android", publishedAt: "2026-01-01T00:00:00.000Z", updatedBy: "admin-1", updatedAt: "2026-01-01T00:00:00.000Z", storeUrl: "", titleAr: body.titleAr, messageAr: body.messageAr, force: false });
     const res = await call(makeAppHandler(deps), {
       method: "GET",
       url: "/releases/android",
       headers: { "x-firebase-appcheck": "ac" },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toBeNull();
+    expect((res.body as { latestVersionCode: number }).latestVersionCode).toBe(2);
   });
 
   it("admin PUT publishes and public GET reads it back", async () => {
@@ -245,5 +247,113 @@ describe("release endpoints", () => {
     expect(notifications).toHaveLength(1);
     expect(notifications[0]!.title).toBe("تحديث مهم");
     expect(notifications[0]!.kind).toBe("release");
+  });
+});
+
+describe("unpublish and APK validation", () => {
+  const published = {
+    ...body,
+    platform: "android" as const,
+    storeUrl: "",
+    titleAr: body.titleAr,
+    messageAr: body.messageAr,
+    force: false,
+    publishedAt: "2026-01-01T00:00:00.000Z",
+    updatedBy: "admin-1",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  };
+
+  it("public GET answers 404 when nothing is published", async () => {
+    const deps = makeDeps();
+    const res = await call(makeAppHandler(deps), { method: "GET", url: "/releases/android" });
+    expect(res.statusCode).toBe(404);
+    expect((res.body as { code: string }).code).toBe("not_found");
+  });
+
+  it("unpublish deletes the release and the public route stops serving it", async () => {
+    const deps = await adminDeps();
+    await deps.store.set("app_releases/android", published);
+
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/android/unpublish",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(200);
+    expect((res.body as { previousVersionCode: number }).previousVersionCode).toBe(2);
+    expect(await deps.store.get("app_releases/android")).toBeNull();
+
+    const after = await call(makeAppHandler(deps), { method: "GET", url: "/releases/android" });
+    expect(after.statusCode).toBe(404);
+
+    const logs = await deps.store.query("admin_activity_logs", { limit: 50 });
+    expect(
+      (logs as Array<{ action: string }>).some((l) => l.action === "release.unpublish"),
+    ).toBe(true);
+  });
+
+  it("unpublish requires release.write", async () => {
+    const deps = await adminDeps("support_agent");
+    await deps.store.set("app_releases/android", published);
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/android/unpublish",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(403);
+  });
+
+  it("unpublish with nothing published is 404", async () => {
+    const deps = await adminDeps();
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/android/unpublish",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("rejects an apkUrl that is not an APK", async () => {
+    const deps = await adminDeps();
+    const res = await call(makeAppHandler(deps), {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, apkUrl: "https://google.com" },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(await deps.store.get("app_releases/android")).toBeNull();
+  });
+
+  it("rejects a plain-http apkUrl", async () => {
+    const deps = await adminDeps();
+    const res = await call(makeAppHandler(deps), {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, apkUrl: "http://example.com/app.apk" },
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it("allows a host listed in RELEASE_APK_HOSTS even without an .apk path", async () => {
+    const deps = makeDeps({
+      config: makeConfig({ RELEASE_APK_HOSTS: "cdn.example.com" }),
+      tokenVerifier: new FakeTokenVerifier(new Map([["t", verifiedToken({ uid: "admin-1" })]])),
+    });
+    await deps.store.set("admin_memberships/admin-1", {
+      uid: "admin-1",
+      status: "active",
+      roleTemplate: "owner",
+      createdAt: "",
+      updatedAt: "",
+    });
+    const res = await call(makeAppHandler(deps), {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, apkUrl: "https://cdn.example.com/download/abc123" },
+    });
+    expect(res.statusCode).toBe(200);
   });
 });
