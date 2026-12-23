@@ -27,6 +27,14 @@ const schema = z
     // Generic abuse guard for sensitive endpoints (invite/accept/step-up). Configurable;
     // not an Owner-approved product number, just a safe default.
     RATE_LIMIT_SENSITIVE_PER_HOUR: int(60),
+    // Anonymous update-lifecycle events (POST /releases/{platform}/events) are
+    // public: bound them per client IP. Events are cheap telemetry, not a
+    // product quota.
+    RATE_LIMIT_RELEASE_EVENTS_PER_HOUR: int(120),
+    // Salt for SHA-256 of the client install id (release events). Empty = no
+    // device hash is stored (the raw id is never stored either); set it to
+    // enable per-device dedupe. Never commit a real salt.
+    RELEASE_EVENT_SALT: z.string().default(""),
     CRON_SECRET: z.string().default(""),
     EMAIL_PROVIDER: z.enum(["noop", "resend"]).default("noop"),
     RESEND_API_KEY: z.string().optional(),

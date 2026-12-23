@@ -10,6 +10,7 @@
 |---|---|---|---|
 | `feedback` (النص، التصنيف، التشخيص، الردود، الملاحظات) | خدمة المستخدم وحل البلاغ | أثناء وجود البلاغ مفتوحًا + **180 يومًا** بعد `resolved`/`declined` | `expireAt` + Firestore TTL على مجموعة `feedback` |
 | `admin_activity_logs` (audit) | أمن ومساءلة إدارية | **400 يوم** | TTL على `expireAt` |
+| `release_events` (عرض/نقر/تجاهل/تثبيت التحديث) | قياس فاعلية التحديث مجهول الهوية: `deviceHash` فقط (SHA-256 مملّح لمعرّف التثبيت)، بلا `uid` أو رموز أو بيانات شخصية | **400 يوم** | `expireAt` + TTL |
 | `notifications` | صندوق الإشعارات | **180 يومًا** من الإنشاء أو **30 يومًا** بعد `expiresAt` | TTL |
 | `notification_reads` | حالة القراءة | نفس عمر الإشعار المرتبط (180 يومًا) | TTL |
 | `user_devices` | تسليم Push | يُحذف فور إلغاء التسجيل/التوكن غير الصالح؛ + **90 يومًا** كحد أقصى بدون تحديث | TTL + تنظيف عند الإرسال |
@@ -36,9 +37,11 @@
 
 ## التنفيذ
 
-- الحقول `expireAt` (Timestamp) موجودة بالفعل لمجموعات التنسيق الثلاث
+- الحقول `expireAt` (Timestamp) موجودة بالفعل لمجموعات التنسيق
   (`idempotency`, `rate_limits`, `admin_step_up_challenges`) في
-  `idempotencyService.ts` و`rateLimitService.ts` و`stepUpService.ts`.
+  `idempotencyService.ts` و`rateLimitService.ts` و`stepUpService.ts`،
+  ولـ`release_events` في `releaseEventService.ts` (400 يوم).
+  `tools/ttl_cleanup.mjs` يغطي المجموعات الأربع عند تعذّر سياسة TTL.
 - الخطوة التالية المحدودة: إضافة `expireAt` عند إنشاء/حل البلاغات والإشعارات
   والأجهزة، ثم تفعيل سياسات TTL في Firebase Console لنفس المجموعات.
 - `tools/ttl_cleanup.mjs` ينفّذ التنظيف يدويًا (dry-run افتراضيًا) ولا يُشغَّل على

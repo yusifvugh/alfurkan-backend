@@ -1,7 +1,7 @@
-import { badRequest } from "../lib/errors.js";
+import { badRequest, notFound } from "../lib/errors.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
-import { writeAudit } from "./auditService.js";
+import { writeAudit, type AuditEntry } from "./auditService.js";
 
 export const RELEASE_PLATFORMS = ["android"] as const;
 export type ReleasePlatform = (typeof RELEASE_PLATFORMS)[0];
@@ -125,4 +125,80 @@ export async function updateRelease(
     changeSummary: `v${rec.latestVersionName} (${rec.latestVersionCode})`,
   });
   return toPublicRelease(rec);
+}
+
+/**
+ * Retracts an update without deleting it: the release record stays (the app
+ * still checks it) but `force` and `minSupportedVersionCode` go back to
+ * false/0, so nobody is blocked from using an older build anymore.
+ *
+ * No step-up challenge: the release PUT that RAISES these constraints has
+ * none either, and withdrawing only relaxes them. The action is audited and
+ * requires release.write like any release mutation. The app re-checks on
+ * resume, so the change reaches devices on their next foreground.
+ */
+export async function withdrawRelease(
+  store: Store,
+  identity: Identity,
+  platform: string,
+  requestId: string,
+): Promise<ReleaseRecord> {
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  const existing = await store.get<ReleaseRecord>(releasePath(platform));
+  if (!existing) throw notFound("No release to withdraw");
+  const rec: ReleaseRecord = {
+    ...existing,
+    force: false,
+    minSupportedVersionCode: 0,
+    updatedBy: identity.uid,
+    updatedAt: new Date().toISOString(),
+  };
+  await store.set(releasePath(platform), rec);
+  await writeAudit(store, {
+    actorUid: identity.uid,
+    action: "release.withdraw",
+    targetType: "release",
+    targetId: platform,
+    requestId,
+    changeSummary: `force ${existing.force ? "true" : "false"} -> false; min ${existing.minSupportedVersionCode} -> 0`,
+  });
+  return rec;
+}
+
+export interface ReleaseHistory {
+  history: Array<Pick<AuditEntry, "logId" | "action" | "actorUid" | "createdAt" | "changeSummary">>;
+  /** True when the underlying scan hit its cap: older entries may be missing. */
+  capped: boolean;
+}
+
+/**
+ * Change history for one release from the append-only audit log
+ * (`admin_activity_logs`). Summaries are already redacted by auditService;
+ * only release-scoped actions are returned, newest first.
+ */
+export async function listReleaseHistory(
+  store: Store,
+  platform: string,
+  limit = 50,
+): Promise<ReleaseHistory> {
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  const scanCap = 200;
+  // Equality-only query (single-field index is automatic); ordering happens
+  // in memory so no composite index is required.
+  const rows = (await store.query("admin_activity_logs", {
+    where: [["targetId", "==", platform]],
+    limit: scanCap,
+  })) as AuditEntry[];
+  const history = rows
+    .filter((e) => e.targetType === "release" && e.action.startsWith("release."))
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, Math.min(Math.max(limit, 1), 100))
+    .map((e) => ({
+      logId: e.logId,
+      action: e.action,
+      actorUid: e.actorUid,
+      createdAt: e.createdAt,
+      changeSummary: e.changeSummary,
+    }));
+  return { history, capped: rows.length >= scanCap };
 }

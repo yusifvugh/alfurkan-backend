@@ -32,6 +32,14 @@ d("ttl cleanup script (emulator)", () => {
       .collection("admin_step_up_challenges")
       .doc("new")
       .set({ expireAt: future });
+    await db
+      .collection("release_events")
+      .doc("old")
+      .set({ type: "shown", expireAt: past });
+    await db
+      .collection("release_events")
+      .doc("new")
+      .set({ type: "shown", expireAt: future });
     // Legacy document written before expireAt existed.
     await db
       .collection("rate_limits")
@@ -43,6 +51,7 @@ d("ttl cleanup script (emulator)", () => {
     // Dry run: counts but never deletes.
     const dry = await exec(process.execPath, ["tools/ttl_cleanup.mjs"], { env });
     expect(dry.stdout).toContain("[dry-run] idempotency: 1");
+    expect(dry.stdout).toContain("[dry-run] release_events: 1");
     expect((await db.collection("idempotency").doc("old").get()).exists).toBe(
       true,
     );
@@ -54,6 +63,7 @@ d("ttl cleanup script (emulator)", () => {
       { env },
     );
     expect(run.stdout).toContain("idempotency: deleted 1");
+    expect(run.stdout).toContain("release_events: deleted 1");
     expect((await db.collection("idempotency").doc("old").get()).exists).toBe(
       false,
     );
@@ -66,5 +76,11 @@ d("ttl cleanup script (emulator)", () => {
     expect(
       (await db.collection("admin_step_up_challenges").doc("new").get()).exists,
     ).toBe(true);
+    expect((await db.collection("release_events").doc("old").get()).exists).toBe(
+      false,
+    );
+    expect((await db.collection("release_events").doc("new").get()).exists).toBe(
+      true,
+    );
   });
 });

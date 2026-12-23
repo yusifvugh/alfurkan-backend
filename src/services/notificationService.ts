@@ -219,6 +219,55 @@ export async function sendNotification(
   }
 }
 
+export interface AdminNotificationRow extends AppNotification {
+  /** Number of users who marked this notification read (0 when none). */
+  readCount: number;
+}
+
+export interface AdminNotificationList {
+  notifications: AdminNotificationRow[];
+  /** True when the notification scan hit its cap (older ones may be missing). */
+  capped: boolean;
+  /** True when the read-state scan hit its cap (readCount may be low). */
+  readCountsCapped: boolean;
+}
+
+/**
+ * Dashboard view of the notification center: newest first with per-record read
+ * counts. Both scans are hard-capped so the endpoint stays bounded; the caps
+ * are reported instead of silently truncating.
+ */
+export async function listAdminNotifications(
+  store: Store,
+  limit = 50,
+): Promise<AdminNotificationList> {
+  const cap = Math.min(Math.max(limit, 1), 100);
+  const scanCap = 200;
+  const readsCap = 1000;
+  const [rows, reads] = await Promise.all([
+    store.query("notifications", {
+      order: ["createdAt", "desc"],
+      limit: scanCap,
+    }) as Promise<AppNotification[]>,
+    store.query("notification_reads", { limit: readsCap }) as Promise<
+      Array<{ notificationId: string }>
+    >,
+  ]);
+  const readCounts = new Map<string, number>();
+  for (const r of reads) {
+    if (!r.notificationId) continue;
+    readCounts.set(r.notificationId, (readCounts.get(r.notificationId) ?? 0) + 1);
+  }
+  return {
+    notifications: rows.slice(0, cap).map((n) => ({
+      ...n,
+      readCount: readCounts.get(n.notificationId) ?? 0,
+    })),
+    capped: rows.length > cap,
+    readCountsCapped: reads.length >= readsCap,
+  };
+}
+
 export async function listMyNotifications(
   store: Store,
   uid: string,

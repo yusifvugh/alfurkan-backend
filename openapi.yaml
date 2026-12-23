@@ -326,6 +326,38 @@ paths:
               schema:
                 nullable: true
                 $ref: '#/components/schemas/ReleasePublic'
+  /releases/{platform}/events:
+    post:
+      summary: Record an anonymous update-lifecycle event (public)
+      description: >
+        Best-effort telemetry for the update dialog. The body is strict:
+        unknown fields are rejected. `installId` is a client-generated install
+        id; the server stores only its salted SHA-256 (`deviceHash`) and never
+        the raw value. At most one event per device+version+type is counted in
+        a short window (about 10 minutes) when a device hash is available.
+        Rate limited per client IP per hour; an over-quota event is silently
+        dropped. An accepted, duplicate or dropped event always answers 202
+        with the same body, so the endpoint reveals nothing about whether it
+        was counted.
+      security: []
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReleaseEventInput' }
+      responses:
+        '202':
+          description: Accepted (or collapsed as a duplicate)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseEventAccepted' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
   /admin/releases/{platform}:
     get:
       summary: Read the stored release record (release.read)
@@ -370,6 +402,30 @@ paths:
               schema: { $ref: '#/components/schemas/ReleasePublic' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/releases/{platform}/withdraw:
+    post:
+      summary: Retract an update (release.write, audited)
+      description: >
+        Keeps the release record (the app still checks it) but sets `force` to
+        false and `minSupportedVersionCode` to 0, so no build is blocked from
+        updating or from being used. Audited as `release.withdraw`. No step-up
+        challenge: publishing (PUT) can raise the very same constraints without
+        one, and withdrawing only relaxes them. The app re-checks the release
+        on resume, so devices see the change on their next foreground.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      responses:
+        '200':
+          description: The updated stored release record
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseRecord' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/feedback:
     get:
       summary: List feedback reports (feedback.read)
@@ -658,6 +714,64 @@ paths:
             application/json:
               schema: { type: object }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/releases/{platform}/stats:
+    get:
+      summary: Update-lifecycle counts for the latest release (release.read)
+      description: >
+        Counts `release_events` of the stored `latestVersionCode` per type
+        (shown/tapped/dismissed/installed) plus the tap-through rate
+        (tapped/shown). Each type query is capped, and `capped`/`partial` are
+        true when a number is a lower bound rather than an exact count.
+        `tapThroughRate` may exceed 1 when a tap arrives without a matching
+        shown event.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+      responses:
+        '200':
+          description: Aggregated counts
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseEventStats' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/releases/{platform}/history:
+    get:
+      summary: Release change history from the audit log (release.read)
+      description: Release-scoped audit entries (update, announce, withdraw), newest first, capped.
+      parameters:
+        - name: platform
+          in: path
+          required: true
+          schema: { type: string, enum: [android] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: History entries
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReleaseHistory' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/notifications:
+    get:
+      summary: Notification center list with read counts (notifications.read)
+      description: Newest first; both the notification scan and the read-state scan are capped and report it.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+      responses:
+        '200':
+          description: Notification rows
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminNotificationList' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
   /admin-panel/config:
     get:
       summary: Read app feature flags from Remote Config (config.read)
@@ -944,6 +1058,80 @@ components:
         messageAr: { type: string }
         force: { type: boolean }
         publishedAt: { type: string, format: date-time }
+    ReleaseEventInput:
+      type: object
+      additionalProperties: false
+      required: [versionCode, type]
+      properties:
+        versionCode: { type: integer, minimum: 1, maximum: 1000000 }
+        type: { type: string, enum: [shown, tapped, dismissed, installed] }
+        source: { type: string, maxLength: 40, pattern: '^[A-Za-z0-9_.-]+$' }
+        installId:
+          type: string
+          minLength: 8
+          maxLength: 128
+          description: Client install id; only its salted SHA-256 is stored, never the raw value.
+    ReleaseEventAccepted:
+      type: object
+      properties:
+        accepted: { type: boolean }
+    ReleaseEventStats:
+      type: object
+      properties:
+        platform: { type: string }
+        latestVersionCode: { type: integer, nullable: true }
+        versionCode: { type: integer, nullable: true }
+        counts:
+          type: object
+          properties:
+            shown: { type: integer }
+            tapped: { type: integer }
+            dismissed: { type: integer }
+            installed: { type: integer }
+        total: { type: integer }
+        tapThroughRate:
+          type: number
+          nullable: true
+          description: tapped/shown (4 decimals); null without shown events and may exceed 1 when a tap has no matching shown event.
+        capPerType: { type: integer }
+        capped: { type: boolean, description: True when any type hit the cap (counts are lower bounds). }
+        partial: { type: boolean, description: Alias of capped for the UI. }
+        generatedAt: { type: string, format: date-time }
+    ReleaseHistory:
+      type: object
+      properties:
+        history:
+          type: array
+          items:
+            type: object
+            properties:
+              logId: { type: string }
+              action: { type: string, description: 'release.update, release.announced or release.withdraw' }
+              actorUid: { type: string }
+              createdAt: { type: string, format: date-time }
+              changeSummary: { type: string }
+        capped: { type: boolean }
+    AdminNotification:
+      type: object
+      properties:
+        notificationId: { type: string }
+        title: { type: string }
+        body: { type: string }
+        kind: { type: string, enum: [announcement, reply, release, maintenance, custom] }
+        route: { type: string, enum: [reader, chat, settings, releases, prayer, azkar, khatma] }
+        targetUid: { type: string, description: '"" for broadcast' }
+        feedbackId: { type: string }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        readCount: { type: integer }
+    AdminNotificationList:
+      type: object
+      properties:
+        notifications:
+          type: array
+          items: { $ref: '#/components/schemas/AdminNotification' }
+        capped: { type: boolean }
+        readCountsCapped: { type: boolean }
     RemoteConfigView:
       type: object
       properties:

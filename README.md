@@ -43,7 +43,8 @@ src/
   config/env.ts     zod-validated environment
   http/             request path, responses, types
   lib/              errors, crypto, validation, logging, request context
-public/admin.html   admin dashboard markup + styles
+public/admin.html   admin dashboard markup + styles (Arabic-first RTL,
+                    responsive, light/dark)
 public/admin.js     admin dashboard logic (tabs: overview, feedback,
                     notifications, updates, app features)
 test/               unit + contract tests (vitest), emulator integration tests
@@ -82,6 +83,8 @@ Validated by `src/config/env.ts`; the server refuses to boot on invalid config.
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | optional | New-feedback alerts |
 | `EMAIL_PROVIDER` + `RESEND_*` | optional | `noop` by default |
 | `APPCHECK_MODE` | optional | `off` / `monitor` (default) / `enforce` |
+| `RELEASE_EVENT_SALT` | for update telemetry | Salt for the install-id hash; empty = no device hash/dedupe (raw id is never stored) |
+| `RATE_LIMIT_RELEASE_EVENTS_PER_HOUR` | optional | Per-IP cap for anonymous release events (default 120) |
 
 ### Credentials and key rotation
 
@@ -106,18 +109,21 @@ Secrets never go into Git or the app.
 All routes are under `/api/v1`. Highlights:
 
 - **Public**: `GET /health`, `GET /releases/{platform}`,
+  `POST /releases/{platform}/events` (anonymous update telemetry),
   `GET /admin-panel/public-config`.
 - **User (verified Firebase session, anonymous included)**:
   - `POST /feedback`, `GET /feedback/mine`, `GET /feedback/mine/{id}`
   - `POST /me/devices`, `POST /me/devices/unregister`
   - `GET /me/notifications`, `POST /me/notifications/{id}/read`,
     `POST /me/notifications/read-all`
-- **Admin (role + permission)**: feedback review/replies, releases, devices,
+- **Admin (role + permission)**: feedback review/replies, releases
+  (`PUT /admin/releases/{platform}`, `POST .../withdraw`), devices,
   admins, invitations, MFA/step-up, session revocation,
   `POST /admin/notifications/send`.
 - **Dashboard session (real Bearer, `dashboard_token` policy)**: `/admin-panel/*`
-  for the static admin page: stats, overview, feedback, notifications and
-  `GET`/`PUT /admin-panel/config` (`config.read` / `config.update`).
+  for the static admin page: stats, overview, feedback, notification list,
+  release stats/history, and `GET`/`PUT /admin-panel/config`
+  (`config.read` / `config.update`).
 
 Authorization is always server-side: role templates map to permissions in
 `src/domain/roles.ts`; clients never send permissions.
@@ -130,7 +136,10 @@ Authorization is always server-side: role templates map to permissions in
 | Change feature flags | `PUT /admin-panel/config` | `config.update` | ✓ | ✓ | — | — | — |
 | Read release | `GET /admin/releases/{platform}` | `release.read` | ✓ | ✓ | — | — | ✓ |
 | Publish release | `PUT /admin/releases/{platform}` | `release.write` | ✓ | ✓ | — | — | — |
+| Withdraw release | `POST /admin/releases/{platform}/withdraw` | `release.write` | ✓ | ✓ | — | — | — |
+| Read update counts/history | `GET /admin-panel/releases/{platform}/stats|history` | `release.read` | ✓ | ✓ | — | — | ✓ |
 | Announce a release | same PUT with `announce: true` | `release.write` + `notifications.send` | ✓ | — | — | —* | — |
+| Read notification center | `GET /admin-panel/notifications` | `notifications.read` | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Send notification | `POST /admin/notifications/send`, `POST /admin-panel/notifications/send` | `notifications.send` | ✓ | — | — | ✓ | — |
 
 \* A content reviewer holds `notifications.send` but not `release.write`, so
@@ -147,6 +156,35 @@ not `notifications.send`, so they publish without the announcement.
   target)` and consumed in the same transaction as the mutation.
 - Invitations store an HMAC of the email plus an AES-256-GCM ciphertext.
 - `firestore.rules` denies all client access: only the Admin SDK touches data.
+
+## Update lifecycle tracking and retraction
+
+The app reports what happened to the update dialog to
+`POST /releases/{platform}/events` (public, strict body, per-IP rate limit):
+
+- `type`: `shown`, `tapped`, `dismissed` or `installed`; `versionCode` of the
+  release being offered; optional `source` tag and optional `installId`.
+- `installId` is hashed server-side with `RELEASE_EVENT_SALT` (SHA-256); only
+  `deviceHash` is stored, never the raw id, token or uid. Without a configured
+  salt no hash is stored (so no per-device dedupe) rather than storing a
+  brute-forceable value.
+- One event per device+version+type per ~10-minute window is counted
+  (deterministic document id). The endpoint always answers 202 for a
+  well-formed event (accepted, duplicate, or silently dropped over the per-IP
+  hourly cap), so it cannot be used as an oracle.
+- `release_events/{id}` carries `expireAt` (400 days) for Firestore TTL.
+
+Dashboard aggregation (`GET /admin-panel/releases/{platform}/stats`, release.read)
+counts the latest version per type and computes the tap-through rate
+(`tapped/shown`). Each type query is capped at 1000 rows; when a cap is hit the
+response sets `capped`/`partial` so the UI can say the number is a lower bound
+instead of pretending it is exact. `GET /admin-panel/releases/{platform}/history`
+returns the release-scoped audit trail.
+
+Retraction (`POST /admin/releases/{platform}/withdraw`, release.write, audited)
+keeps the release record but clears `force` and sets
+`minSupportedVersionCode` back to 0. The app re-checks the release on resume, so
+a withdrawn update stops being forced at the next foreground, not instantly.
 
 ## Notifications and push
 
@@ -203,10 +241,10 @@ up on its next fetch).
 
 ## Operational notes
 
-- **TTL:** `idempotency/*`, `rate_limits/*` and expired
-  `admin_step_up_challenges/*` carry `expireAt` (a real Timestamp) for
-  Firestore TTL policies on those three collection groups. Notifications
-  honour an optional `expiresInDays`. Retention for `feedback`,
+- **TTL:** `idempotency/*`, `rate_limits/*`, expired
+  `admin_step_up_challenges/*` and `release_events/*` carry `expireAt` (a real
+  Timestamp) for Firestore TTL policies on those collection groups.
+  Notifications honour an optional `expiresInDays`. Retention for `feedback`,
   `notification_reads`, `user_devices` and `admin_activity_logs` is defined in
   [`DATA_RETENTION.md`](DATA_RETENTION.md); enable TTL policies only after
   that policy is approved.
@@ -228,8 +266,10 @@ npm test
 npm run test:emulator   # needs the Firebase emulator suite
 ```
 
-178 tests cover auth, routing/security, feedback lifecycle and storage,
-notifications, devices, invitations, MFA, step-up, releases, Remote Config
-(read/update validation, permissions, audit), rate limiting, outbox, cron and
-the dashboard (API contract + static UI contract). Emulator suites cover real
-Firestore behavior and TTL cleanup.
+209 tests cover auth, routing/security, feedback lifecycle and storage,
+notifications (inbox, admin list, read counts), devices, invitations, MFA,
+step-up, releases (publish, retraction, history), update lifecycle events
+(validation, rate limit, dedupe, stats caps), Remote Config (read/update
+validation, permissions, audit), rate limiting, outbox, cron and the dashboard
+(API contract + static UI contract). Emulator suites cover real Firestore
+behavior and TTL cleanup.

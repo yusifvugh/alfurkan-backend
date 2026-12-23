@@ -22,7 +22,20 @@ import {
   FEEDBACK_STATUSES,
   FEEDBACK_PRIORITIES,
 } from "../services/feedbackService.js";
-import { getRelease, getReleaseRecord, updateRelease } from "../services/releaseService.js";
+import {
+  getRelease,
+  getReleaseRecord,
+  isReleasePlatform,
+  listReleaseHistory,
+  updateRelease,
+  withdrawRelease,
+} from "../services/releaseService.js";
+import {
+  RELEASE_EVENT_TYPES,
+  aggregateReleaseEvents,
+  hashInstallId,
+  recordReleaseEvent,
+} from "../services/releaseEventService.js";
 import { readRemoteConfig, updateRemoteConfig } from "../services/remoteConfigService.js";
 import {
   notifyFeedbackTelegram,
@@ -31,6 +44,7 @@ import {
 import { writeAudit } from "../services/auditService.js";
 import { configIssuePaths } from "../config/env.js";
 import {
+  listAdminNotifications,
   listMyNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -42,8 +56,8 @@ import {
 } from "../services/notificationService.js";
 import { consume as rateConsume, rateKey } from "../services/rateLimitService.js";
 import { respondWith } from "../http/respond.js";
-import { randomUUID } from "node:crypto";
-import { badRequest, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
+import { createHash, randomUUID } from "node:crypto";
+import { AppError, badRequest, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
 import { ensureDeveloperMembership, listAdmins } from "../services/membershipService.js";
 
@@ -298,6 +312,108 @@ async function updateReleaseHandler(ctx: Ctx) {
   return release;
 }
 
+// ── Update lifecycle events (anonymous) + retraction ───────────────────
+
+const releaseEventBody = z
+  .object({
+    versionCode: z.number().int().min(1).max(1_000_000),
+    type: z.enum(RELEASE_EVENT_TYPES),
+    // Free-form origin tag (dialog, store, settings…), bounded and
+    // path-safe even though it is only stored, never used as a path.
+    source: z
+      .string()
+      .trim()
+      .min(1)
+      .max(40)
+      .regex(/^[A-Za-z0-9_.-]+$/)
+      .optional(),
+    // Client-generated install id. It is hashed with RELEASE_EVENT_SALT and
+    // only the hash is stored; the raw value never reaches Firestore/logs.
+    installId: z
+      .string()
+      .trim()
+      .min(8)
+      .max(128)
+      .regex(/^[A-Za-z0-9_-]+$/, "invalid install id characters")
+      .optional(),
+  })
+  .strict();
+
+/** Client IP for per-IP abuse limits: platform headers first, then XFF. */
+function clientIp(headers: Record<string, string | string[] | undefined>): string {
+  const raw =
+    headers["x-real-ip"] ??
+    headers["x-vercel-forwarded-for"] ??
+    headers["cf-connecting-ip"] ??
+    headers["x-forwarded-for"];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return (value ?? "unknown").split(",")[0]!.trim() || "unknown";
+}
+
+async function releaseEventHandler(ctx: Ctx) {
+  const platform = ctx.params["platform"]!;
+  // Same platform allow-list as GET /releases/{platform}: no arbitrary ids
+  // are ever written into event records.
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  const body = parse(releaseEventBody, ctx.body);
+  // Public route (no user identity): rate limit per client IP. The IP is
+  // hashed before it becomes part of a Firestore document path, so a
+  // header value can never inject path segments.
+  const ipHash = createHash("sha256").update(clientIp(ctx.headers)).digest("hex").slice(0, 32);
+  try {
+    await rateConsume(
+      ctx.deps.store,
+      rateKey(["release_event", ipHash]),
+      ctx.deps.config.RATE_LIMIT_RELEASE_EVENTS_PER_HOUR,
+      HOUR_MS,
+    );
+  } catch (err) {
+    // Telemetry is best-effort and the endpoint always answers 202: an
+    // over-quota event is dropped without being stored, never surfaced as a
+    // 429 the app would have to handle. Infrastructure failures still 503.
+    if (err instanceof AppError && err.code === "rate_limited") {
+      return respondWith(202, { accepted: true });
+    }
+    throw err;
+  }
+  const deviceHash = body.installId
+    ? hashInstallId(ctx.deps.config.RELEASE_EVENT_SALT, body.installId)
+    : null;
+  await recordReleaseEvent(ctx.deps.store, { platform, input: body, deviceHash });
+  // Always 202 for an accepted (or deduped) event: the client never learns
+  // whether it was counted, so the endpoint cannot be used as an oracle.
+  return respondWith(202, { accepted: true });
+}
+
+async function withdrawReleaseHandler(ctx: Ctx) {
+  return withdrawRelease(
+    ctx.deps.store,
+    ctx.identity,
+    ctx.params["platform"]!,
+    ctx.requestId,
+  );
+}
+
+async function releaseStatsHandler(ctx: Ctx) {
+  const platform = ctx.params["platform"]!;
+  if (!isReleasePlatform(platform)) throw badRequest("Unsupported platform");
+  const release = await getReleaseRecord(ctx.deps.store, platform);
+  return aggregateReleaseEvents(
+    ctx.deps.store,
+    platform,
+    release?.latestVersionCode ?? null,
+  );
+}
+
+async function releaseHistoryHandler(ctx: Ctx) {
+  const platform = ctx.params["platform"]!;
+  const q = parse(
+    z.object({ limit: z.coerce.number().int().min(1).max(100).optional() }),
+    queryOf(ctx),
+  );
+  return listReleaseHistory(ctx.deps.store, platform, q.limit ?? 50);
+}
+
 // ── Notification center + user devices ──────────────────────────────────
 
 const deviceBody = z.object({
@@ -382,6 +498,14 @@ async function adminSendNotificationHandler(ctx: Ctx) {
     changeSummary: notification.targetUid ? "user" : "broadcast",
   });
   return respondWith(202, { notificationId: notification.notificationId, pushed });
+}
+
+async function adminNotificationsHandler(ctx: Ctx) {
+  const q = parse(
+    z.object({ limit: z.coerce.number().int().min(1).max(100).optional() }),
+    queryOf(ctx),
+  );
+  return listAdminNotifications(ctx.deps.store, q.limit ?? 50);
 }
 
 function queryOf(ctx: Ctx): Record<string, string> {
@@ -682,6 +806,8 @@ export function buildRoutes(): Route[] {
     { method: "PATCH", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: refreshDeviceHandler },
     { method: "DELETE", pattern: "/admin/devices/{deviceId}", policy: "active_admin", handler: removeDeviceHandler },
     { method: "GET", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.read", handler: adminReleaseHandler },
+    // Retraction keeps the record but clears force + minSupportedVersionCode.
+    { method: "POST", pattern: "/admin/releases/{platform}/withdraw", policy: "active_admin", permission: "release.write", handler: withdrawReleaseHandler },
     { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
     { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
@@ -689,6 +815,11 @@ export function buildRoutes(): Route[] {
     // Static dashboard (public/admin.html) via developer Bearer session.
     { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read", handler: dashboardStatsHandler },
     { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read", handler: overviewHandler },
+    // Update lifecycle counts + change history for the updates tab.
+    { method: "GET", pattern: "/admin-panel/releases/{platform}/stats", policy: "dashboard_token", permission: "release.read", handler: releaseStatsHandler },
+    { method: "GET", pattern: "/admin-panel/releases/{platform}/history", policy: "dashboard_token", permission: "release.read", handler: releaseHistoryHandler },
+    // Notification center list (send form stays on notifications/send).
+    { method: "GET", pattern: "/admin-panel/notifications", policy: "dashboard_token", permission: "notifications.read", handler: adminNotificationsHandler },
     { method: "GET", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.read", handler: getConfigHandler },
     { method: "PUT", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.update", handler: updateConfigHandler },
     { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackListHandler },
@@ -723,6 +854,8 @@ export function buildFeedbackRoutes(): Route[] {
     { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
     { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
     { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: publicReleaseHandler },
+    // Anonymous lifecycle telemetry (shown/tapped/dismissed/installed).
+    { method: "POST", pattern: "/releases/{platform}/events", policy: "public", handler: releaseEventHandler },
     { method: "GET", pattern: "/admin-panel/public-config", policy: "public", handler: publicConfigHandler },
     // Notification center + FCM device registration (same verified session
     // as feedback; anonymous accounts are first-class users here).

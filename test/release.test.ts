@@ -148,6 +148,89 @@ describe("release endpoints", () => {
     expect(ok.statusCode).toBe(200);
   });
 
+  it("withdraw clears force + minSupportedVersionCode, keeps the record and audits", async () => {
+    const deps = await adminDeps();
+    const handler = makeAppHandler(deps);
+    await call(handler, {
+      method: "PUT",
+      url: "/admin/releases/android",
+      headers: authHeaders("t"),
+      body: { ...body, force: true, minSupportedVersionCode: 2 },
+    });
+    const res = await call(handler, {
+      method: "POST",
+      url: "/admin/releases/android/withdraw",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(200);
+    const rec = res.body as {
+      platform: string;
+      latestVersionCode: number;
+      minSupportedVersionCode: number;
+      force: boolean;
+      updatedBy: string;
+    };
+    // The release itself is kept; only the blocking constraints are cleared.
+    expect(rec.platform).toBe("android");
+    expect(rec.latestVersionCode).toBe(2);
+    expect(rec.minSupportedVersionCode).toBe(0);
+    expect(rec.force).toBe(false);
+    expect(rec.updatedBy).toBe("admin-1");
+
+    // The app sees the relaxed constraints on its next check.
+    const pub = await call(handler, {
+      method: "GET",
+      url: "/releases/android",
+      headers: { "x-firebase-appcheck": "ac" },
+    });
+    const publicBody = pub.body as { force: boolean; minSupportedVersionCode: number };
+    expect(publicBody.force).toBe(false);
+    expect(publicBody.minSupportedVersionCode).toBe(0);
+
+    const audits = deps.store.rows("admin_activity_logs") as Array<{
+      action: string;
+      actorUid: string;
+      targetId: string;
+      changeSummary?: string;
+    }>;
+    const withdraw = audits.find((a) => a.action === "release.withdraw");
+    expect(withdraw).toBeTruthy();
+    expect(withdraw!.actorUid).toBe("admin-1");
+    expect(withdraw!.targetId).toBe("android");
+    expect(withdraw!.changeSummary).toContain("min 2 -> 0");
+  });
+
+  it("withdraw requires release.write and mutates nothing when denied", async () => {
+    const deps = await adminDeps("support_agent");
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/android/withdraw",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(403);
+    expect(await deps.store.get("app_releases/android")).toBeNull();
+  });
+
+  it("withdraw returns 404 when nothing was ever published", async () => {
+    const deps = await adminDeps();
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/android/withdraw",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it("withdraw rejects an unsupported platform (400)", async () => {
+    const deps = await adminDeps();
+    const res = await call(makeAppHandler(deps), {
+      method: "POST",
+      url: "/admin/releases/ios/withdraw",
+      headers: authHeaders("t"),
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
   it("owner announce publishes the release and broadcasts a notification", async () => {
     const deps = await adminDeps("owner");
     const handler = makeAppHandler(deps);

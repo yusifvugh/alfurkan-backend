@@ -62,6 +62,15 @@ describe("firestore.indexes.json covers the service queries", () => {
     expect(covered("admin_invitations", ["status"])).toBe(true);
   });
 
+  it("release event aggregation (platform + versionCode + type)", () => {
+    const idx = indexes.find((i) => i.collectionGroup === "release_events");
+    expect(idx, "missing release_events composite index").toBeTruthy();
+    const paths = idx!.fields.map((f) => f.fieldPath);
+    for (const field of ["platform", "versionCode", "type"]) {
+      expect(paths, `release_events missing ${field}`).toContain(field);
+    }
+  });
+
   it("outbox dispatchers (status + nextAttemptAt / leaseUntil asc)", () => {
     for (const collection of ["email_outbox", "admin_action_outbox"]) {
       for (const second of ["nextAttemptAt", "leaseUntil"]) {

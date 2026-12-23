@@ -3,7 +3,7 @@
 // Firestore TTL policies cannot be enabled (e.g. billing disabled).
 //
 // Covers the same collection groups the TTL policy would:
-//   idempotency, rate_limits, admin_step_up_challenges
+//   idempotency, rate_limits, admin_step_up_challenges, release_events
 //
 // Safe by default: without --apply it only counts and prints what would be
 // deleted. Credentials come from FIREBASE_SERVICE_ACCOUNT_JSON (same variable
@@ -20,7 +20,7 @@ import { readFileSync } from "node:fs";
 import { cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore, Timestamp } from "firebase-admin/firestore";
 
-const COLLECTIONS = ["idempotency", "rate_limits", "admin_step_up_challenges"];
+const COLLECTIONS = ["idempotency", "rate_limits", "admin_step_up_challenges", "release_events"];
 const BATCH_LIMIT = 400; // Firestore hard limit is 500 writes per batch.
 
 const args = new Set(process.argv.slice(2));

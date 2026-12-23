@@ -21,6 +21,8 @@ export function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     APPCHECK_MODE: "monitor",
     RATE_LIMIT_FEEDBACK_PER_DAY: 10,
     RATE_LIMIT_SENSITIVE_PER_HOUR: 1000,
+    RATE_LIMIT_RELEASE_EVENTS_PER_HOUR: 120,
+    RELEASE_EVENT_SALT: "test-salt",
     CRON_SECRET: "test-cron-secret-0123456789",
     EMAIL_PROVIDER: "noop",
     INVITE_ACTION_URL: "https://admin.example/accept",

@@ -22,6 +22,30 @@
     reader: "القارئ", releases: "التحديثات", prayer: "الصلاة", azkar: "الأذكار",
     khatma: "الختمة", settings: "الإعدادات",
   };
+  const ROUTE_ACTIONS = {
+    reader: "فتح القارئ", releases: "عرض التحديث", prayer: "مواقيت الصلاة",
+    azkar: "فتح الأذكار", khatma: "فتح الختمة", settings: "فتح الإعدادات",
+  };
+  const KIND_LABELS = {
+    announcement: "إعلان", reply: "رد", release: "تحديث", maintenance: "صيانة", custom: "مخصص",
+  };
+  const HISTORY_LABELS = {
+    "release.update": "نشر/تعديل الإصدار",
+    "release.announced": "إعلان تحديث",
+    "release.withdraw": "سحب التحديث",
+  };
+
+  // Constant inline SVG icons (never user content): keep the UI framework-free.
+  const svg = (paths) =>
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    paths + "</svg>";
+  const ICON_BY_KIND = {
+    announcement: svg('<path d="M12 3a5 5 0 0 0-5 5v3l-2 4h14l-2-4V8a5 5 0 0 0-5-5Z"/><path d="M10 18a2 2 0 0 0 4 0"/>'),
+    reply: svg('<path d="M4 5h16v11H9l-5 4V5Z"/>'),
+    release: svg('<path d="M12 3v10"/><path d="m8 9 4 4 4-4"/><path d="M5 17v2h14v-2"/>'),
+    maintenance: svg('<path d="M21 6a5 5 0 0 1-6 6L7 20l-3-3 8-8a5 5 0 0 1 6-6l-3 3 3 3 3-3Z"/>'),
+    custom: svg('<path d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2Z"/>'),
+  };
 
   const state = {
     googleUser: null,
@@ -33,6 +57,7 @@
     activeTab: "overview",
     config: null,
     release: null,
+    notifications: [],
     pendingConfig: {},
   };
 
@@ -57,11 +82,35 @@
     if (isNaN(d.getTime())) return String(iso);
     return new Intl.DateTimeFormat("ar", { dateStyle: "medium", timeStyle: "short" }).format(d);
   }
+  function fmtNum(n) {
+    const v = Number(n);
+    return Number.isFinite(v) ? v.toLocaleString("en-US") : "—";
+  }
   function kvRow(dl, k, v) {
     if (v == null || v === "") return;
     dl.appendChild(el("dt", null, k));
     dl.appendChild(el("dd", null, v));
   }
+
+  // ── Theme (light/dark, remembered; no framework) ────────
+  function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    const btn = $("themeToggle");
+    if (btn) {
+      btn.textContent = theme === "dark" ? "☀" : "☾";
+      btn.setAttribute("aria-label", theme === "dark" ? "التبديل إلى المظهر الفاتح" : "التبديل إلى المظهر الداكن");
+    }
+    try { localStorage.setItem("alfurkan_theme", theme); } catch (_) {}
+  }
+  applyTheme(
+    (() => {
+      try { return localStorage.getItem("alfurkan_theme"); } catch (_) { return null; }
+    })() ||
+      (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"),
+  );
+  $("themeToggle").addEventListener("click", () =>
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"),
+  );
 
   // ── API ─────────────────────────────────────────────────
   async function api(path, opts = {}) {
@@ -158,6 +207,7 @@
     state.permissions = null;
     state.config = null;
     state.release = null;
+    state.notifications = [];
     try { if (window.firebase && firebase.apps.length) await firebase.auth().signOut(); } catch (_) {}
     showGate("تم تسجيل الخروج.");
   });
@@ -184,6 +234,7 @@
     try {
       const me = await api("/admin/me");
       state.permissions = Array.isArray(me.permissions) ? me.permissions : [];
+      $("whoami").textContent = "الدور: " + (me.roleTemplate || "—") + " • " + state.permissions.length + " صلاحية";
     } catch (e) {
       if (e.message === "unauthorized") return; // the gate is already shown
       // Keep the UI usable when /admin/me fails: every route still enforces
@@ -199,7 +250,12 @@
     document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b === btn));
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("hidden", p.id !== "tab-" + name));
     if (name === "config") loadConfig().catch(showLoadError);
-    if (name === "updates") loadRelease().catch(showLoadError);
+    if (name === "updates") {
+      loadRelease().catch(showLoadError);
+      loadReleaseStats().catch(showLoadError);
+      loadReleaseHistory().catch(showLoadError);
+    }
+    if (name === "notifications") loadNotifications().catch(showLoadError);
   }
   function showLoadError(e) {
     if (e.message !== "unauthorized") toast("تعذّر التحميل: " + e.message, true);
@@ -266,7 +322,7 @@
     ];
     for (const [label, num, filter] of cards) {
       const c = el("div", "stat");
-      c.appendChild(el("div", "num", num));
+      c.appendChild(el("div", "num", fmtNum(num)));
       c.appendChild(el("div", "lab", label + (s.capped ? " (من آخر ١٠٠ لكل حالة)" : "")));
       c.addEventListener("click", () => {
         const f = $("statusFilter");
@@ -282,6 +338,7 @@
       });
       row.appendChild(c);
     }
+    $("heroFeedbackChip").textContent = "البلاغات: " + fmtNum(s.total) + " • بدون رد: " + fmtNum(s.unanswered);
     $("connState").textContent = "متصل بـ " + state.apiBase;
   }
 
@@ -302,6 +359,12 @@
       c.appendChild(el("div", "num", num));
       c.appendChild(el("div", "lab", label));
       grid.appendChild(c);
+    }
+    if (o.release) {
+      $("heroReleaseChip").textContent =
+        "التحديث: " + o.release.latestVersionName + (o.release.force ? " • إجباري" : " • اختياري");
+    } else {
+      $("heroReleaseChip").textContent = "التحديث: لا يوجد إصدار منشور";
     }
     const missing = (o.system && o.system.missingConfig) || [];
     $("overviewSys").textContent =
@@ -535,8 +598,15 @@
   }
   function previewCard(payload) {
     const card = el("div", "preview-card");
+    const head = el("div", "push-head");
+    head.appendChild(el("span", "app-icon", "ف"));
+    head.appendChild(el("span", null, "الفرقان"));
+    head.appendChild(el("span", "push-time", "الآن"));
+    card.appendChild(head);
     card.appendChild(el("div", "pt", payload.title || "عنوان الإعلان"));
     card.appendChild(el("div", "pb", payload.body || "نص الإعلان…"));
+    const action = el("div", "push-action", ROUTE_ACTIONS[payload.route] || "فتح");
+    card.appendChild(action);
     const bits = [payload.targetUid ? "مستخدم: " + payload.targetUid : "بث لكل المستخدمين"];
     if (payload.route) bits.push("يفتح: " + (ROUTE_LABELS[payload.route] || payload.route));
     if (payload.expiresInDays) bits.push("ينتهي بعد " + payload.expiresInDays + " يوم");
@@ -581,6 +651,7 @@
       $("annTarget").value = "";
       $("annExpiry").value = "";
       renderAnnPreview();
+      await loadNotifications().catch(() => {});
     } catch (e) {
       st.textContent = "";
       if (e.message !== "unauthorized") toast("فشل الإرسال: " + e.message, true);
@@ -589,39 +660,177 @@
     }
   });
 
-  // ── Updates: current release + publish ─────────────────
+  // ── Notification center list + phone preview ────────────
+  async function loadNotifications() {
+    const data = await api("/admin-panel/notifications?limit=50");
+    state.notifications = data && Array.isArray(data.notifications) ? data.notifications : [];
+    renderNotifications(data || {});
+  }
+  function renderNotifications(data) {
+    const box = $("notifList");
+    box.innerHTML = "";
+    if (!state.notifications.length) {
+      box.appendChild(el("div", "empty", "لا إشعارات مرسلة بعد."));
+    }
+    for (const n of state.notifications) {
+      const row = el("article", "row-card notif-row");
+      const head = el("div", "notif-head");
+      const icon = el("span", "notif-kind");
+      icon.innerHTML = ICON_BY_KIND[n.kind] || ICON_BY_KIND.custom;
+      head.appendChild(icon);
+      const grow = el("div", "grow");
+      grow.appendChild(el("div", "notif-row-title", n.title || "بدون عنوان"));
+      grow.appendChild(el("div", "notif-row-body", n.body || ""));
+      head.appendChild(grow);
+      row.appendChild(head);
+      const top = el("div", "row-top");
+      top.style.marginTop = "8px";
+      top.appendChild(el("span", "chip", KIND_LABELS[n.kind] || n.kind || "إعلان"));
+      if (n.route) top.appendChild(el("span", "chip ok", ROUTE_LABELS[n.route] || n.route));
+      top.appendChild(el("span", "chip", n.targetUid ? "لمستخدم محدد" : "بث عام"));
+      top.appendChild(el("span", "chip warn", "قراءات: " + fmtNum(n.readCount || 0)));
+      row.appendChild(top);
+      const meta = el("div", "meta");
+      meta.appendChild(el("span", null, "أُنشئ: " + fmtDate(n.createdAt)));
+      if (n.expiresAt) meta.appendChild(el("span", null, "ينتهي: " + fmtDate(n.expiresAt)));
+      row.appendChild(meta);
+      row.addEventListener("click", () => openNotificationPreview(n));
+      box.appendChild(row);
+    }
+    const bits = [];
+    if (data.capped) bits.push("القائمة مقتطعة عند الحد الأقصى.");
+    if (data.readCountsCapped) bits.push("عدّاد القراءات جزئي.");
+    $("notifListState").textContent = bits.join(" ");
+  }
+  function openNotificationPreview(n) {
+    $("notifPhoneTitle").textContent = n.title || "بدون عنوان";
+    $("notifPhoneBody").textContent = n.body || "";
+    $("notifPhoneAction").textContent = ROUTE_ACTIONS[n.route] || "فتح";
+    $("notifPhoneRoute").textContent = n.route
+      ? (ROUTE_LABELS[n.route] || n.route) + " (" + n.route + ")"
+      : "بدون وجهة محددة";
+    const meta = $("notifModalMeta");
+    meta.innerHTML = "";
+    meta.appendChild(el("span", "chip", KIND_LABELS[n.kind] || n.kind || "إعلان"));
+    meta.appendChild(el("span", "chip", n.targetUid ? "مستخدم: " + n.targetUid : "بث لكل المستخدمين"));
+    meta.appendChild(el("span", "chip warn", "قراءات: " + fmtNum(n.readCount || 0)));
+    meta.appendChild(el("span", "chip", "أُنشئ: " + fmtDate(n.createdAt)));
+    if (n.expiresAt) meta.appendChild(el("span", "chip", "ينتهي: " + fmtDate(n.expiresAt)));
+    if (n.feedbackId) meta.appendChild(el("span", "chip", "بلاغ: " + n.feedbackId));
+    $("notifModal").classList.remove("hidden");
+  }
+  $("notifRefreshBtn").addEventListener("click", () => loadNotifications().catch(showLoadError));
+  $("notifModalClose").addEventListener("click", () => $("notifModal").classList.add("hidden"));
+  $("notifModal").addEventListener("click", (e) => {
+    if (e.target === $("notifModal")) $("notifModal").classList.add("hidden");
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    $("notifModal").classList.add("hidden");
+    // Resolve a pending confirmation as "cancelled" instead of only hiding
+    // it: a hidden-but-unresolved promise would fire a stale action later.
+    if (!$("confirmModal").classList.contains("hidden")) $("confirmCancel").click();
+  });
+
+  // ── Updates: release card, stats, history, publish, withdraw ──
   async function loadRelease() {
     const r = await api("/admin/releases/android");
     state.release = r;
     renderRelease();
   }
+  function fillReleaseForm(r) {
+    $("relName").value = r.latestVersionName ?? "";
+    $("relCode").value = r.latestVersionCode ?? "";
+    $("relMin").value = r.minSupportedVersionCode ?? 0;
+    $("relApk").value = r.apkUrl ?? "";
+    $("relStore").value = r.storeUrl ?? "";
+    $("relTitle").value = r.titleAr ?? "";
+    $("relMsg").value = r.messageAr ?? "";
+    $("relModeForced").checked = !!r.force;
+    $("relModeOptional").checked = !r.force;
+  }
   function renderRelease() {
     const r = state.release;
     const dl = $("relCurrent");
     dl.innerHTML = "";
+    const badges = $("relBadges");
+    badges.innerHTML = "";
     if (!r) {
       kvRow(dl, "الحالة", "لا يوجد إصدار منشور بعد.");
+      badges.appendChild(el("span", "chip", "غير منشور"));
+      $("relApkLink").classList.add("hidden");
+      $("relStoreLink").classList.add("hidden");
+      $("relWithdrawBtn").disabled = true;
       return;
+    }
+    $("relWithdrawBtn").disabled = false;
+    badges.appendChild(el("span", "chip ok", "android"));
+    badges.appendChild(el("span", "chip " + (r.force ? "danger" : "warn"), r.force ? "إجباري" : "اختياري"));
+    if (r.minSupportedVersionCode > 0) {
+      badges.appendChild(el("span", "chip warn", "أدنى مدعوم: " + r.minSupportedVersionCode));
     }
     kvRow(dl, "الإصدار", r.latestVersionName + " (كود " + r.latestVersionCode + ")");
     kvRow(dl, "أدنى إصدار مدعوم", String(r.minSupportedVersionCode));
     kvRow(dl, "النوع", r.force ? "إجباري (لا يمكن تجاهله)" : "اختياري (يمكن التأجيل)");
-    kvRow(dl, "رابط APK", r.apkUrl);
-    kvRow(dl, "رابط المتجر", r.storeUrl);
     kvRow(dl, "نُشر", fmtDate(r.publishedAt));
-    kvRow(dl, "آخر تعديل", fmtDate(r.updatedAt) + (r.updatedBy ? " — " + r.updatedBy : ""));
-    if (!$("relName").value && !$("relCode").value) {
-      $("relName").value = r.latestVersionName ?? "";
-      $("relCode").value = r.latestVersionCode ?? "";
-      $("relMin").value = r.minSupportedVersionCode ?? 0;
-      $("relApk").value = r.apkUrl ?? "";
-      $("relStore").value = r.storeUrl ?? "";
-      $("relTitle").value = r.titleAr ?? "";
-      $("relMsg").value = r.messageAr ?? "";
-      $("relModeForced").checked = !!r.force;
-      $("relModeOptional").checked = !r.force;
-    }
+    kvRow(dl, "آخر تعديل", fmtDate(r.updatedAt));
+    kvRow(dl, "بواسطة", r.updatedBy || "—");
+    const apk = $("relApkLink");
+    if (r.apkUrl) { apk.href = r.apkUrl; apk.classList.remove("hidden"); } else apk.classList.add("hidden");
+    const store = $("relStoreLink");
+    if (r.storeUrl) { store.href = r.storeUrl; store.classList.remove("hidden"); } else store.classList.add("hidden");
+    // Do not clobber unsaved edits when the card refreshes.
+    if (!$("relName").value && !$("relCode").value) fillReleaseForm(r);
   }
+  async function loadReleaseStats() {
+    const s = await api("/admin-panel/releases/android/stats");
+    const box = $("relStats");
+    box.innerHTML = "";
+    if (s.latestVersionCode == null) {
+      $("relStatsState").textContent = "لا يوجد إصدار منشور لحساب التفاعل بعد.";
+      return;
+    }
+    const tiles = [
+      ["shown", "عُرض"],
+      ["tapped", "نقر"],
+      ["dismissed", "تجاهل"],
+      ["installed", "ثبّت"],
+    ];
+    for (const [key, label] of tiles) {
+      const k = el("div", "kpi");
+      k.appendChild(el("div", "n", fmtNum(s.counts ? s.counts[key] : 0)));
+      k.appendChild(el("div", "l", label));
+      box.appendChild(k);
+    }
+    const conv = el("div", "kpi highlight");
+    conv.appendChild(el("div", "n", s.tapThroughRate == null ? "—" : Math.round(s.tapThroughRate * 1000) / 10 + "%"));
+    conv.appendChild(el("div", "l", "نقر/عرض"));
+    box.appendChild(conv);
+    $("relStatsState").textContent =
+      "لكود الإصدار " + s.latestVersionCode +
+      (s.partial ? " • أرقام جزئية: بلغ أحد الاستعلامات حده الأقصى (" + s.capPerType + ")." : " • " + fmtDate(s.generatedAt));
+  }
+  async function loadReleaseHistory() {
+    const data = await api("/admin-panel/releases/android/history?limit=50");
+    const box = $("relHistory");
+    box.innerHTML = "";
+    const history = data && Array.isArray(data.history) ? data.history : [];
+    if (!history.length) box.appendChild(el("div", "empty", "لا تغييرات مسجلة بعد."));
+    for (const h of history) {
+      const item = el("div", "timeline-item" + (h.action === "release.withdraw" ? " withdraw" : ""));
+      item.appendChild(el("span", "timeline-dot"));
+      const grow = el("div", "grow");
+      grow.appendChild(el("div", null,
+        (HISTORY_LABELS[h.action] || h.action) + (h.changeSummary ? " — " + h.changeSummary : "")));
+      grow.appendChild(el("div", "t", fmtDate(h.createdAt) + " • " + (h.actorUid || "—")));
+      item.appendChild(grow);
+      box.appendChild(item);
+    }
+    $("relHistoryState").textContent = data && data.capped
+      ? "السجل مقتطع عند حد الاستعلام؛ قد توجد إدخالات أقدم."
+      : "";
+  }
+  $("relHistoryBtn").addEventListener("click", () => loadReleaseHistory().catch(showLoadError));
   $("relAnnounce").addEventListener("change", () => {
     $("relAnnounceFields").classList.toggle("hidden", !$("relAnnounce").checked);
   });
@@ -643,7 +852,9 @@
     if (titleAr) body.titleAr = titleAr;
     const messageAr = $("relMsg").value.trim();
     if (messageAr) body.messageAr = messageAr;
-    if ($("relAnnounce").checked) {
+    // The announce control is hidden without notifications.send; never send
+    // it on behalf of a role that does not hold the permission.
+    if ($("relAnnounce").checked && can("notifications.send")) {
       body.announce = true;
       const at = $("relAnnTitle").value.trim();
       if (at) body.announceTitle = at;
@@ -678,10 +889,37 @@
       }
       state.release = null;
       await loadRelease().catch(() => {});
+      await loadReleaseStats().catch(() => {});
+      await loadReleaseHistory().catch(() => {});
       await loadOverview().catch(() => {});
     } catch (e) {
       st.textContent = "";
       if (e.message !== "unauthorized") toast("فشل النشر: " + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("relWithdrawBtn").addEventListener("click", async () => {
+    const content = el("div");
+    content.appendChild(el("p", null,
+      "سحب التحديث يُبقي آخر إصدار منشورًا لكنه يزيل «إجباري» ويعيد أدنى إصدار مدعوم إلى 0، فلا يُمنع أحد من الاستخدام أو التحديث."));
+    content.appendChild(el("p", null,
+      "التطبيق يعيد فحص التحديث عند العودة إلى المقدمة (resume)، لذلك قد يستمر ظهور حوار التحديث — اختياريًا الآن — حتى يفتح المستخدم التطبيق من جديد."));
+    content.appendChild(el("p", "muted", "العملية تتطلب صلاحية كتابة الإصدارات وتُسجَّل في سجل التغييرات."));
+    if (!(await confirmAction("سحب التحديث", content))) return;
+    const btn = $("relWithdrawBtn");
+    btn.disabled = true;
+    try {
+      const updated = await api("/admin/releases/android/withdraw", { method: "POST" });
+      state.release = updated;
+      renderRelease();
+      fillReleaseForm(updated);
+      toast("تم سحب التحديث.");
+      await loadReleaseStats().catch(() => {});
+      await loadReleaseHistory().catch(() => {});
+      await loadOverview().catch(() => {});
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل السحب: " + e.message, true);
     } finally {
       btn.disabled = false;
     }
@@ -821,7 +1059,12 @@
       state.config = null;
       state.release = null;
       if (state.activeTab === "config") await loadConfig(true);
-      if (state.activeTab === "updates") await loadRelease();
+      if (state.activeTab === "updates") {
+        await loadRelease();
+        await loadReleaseStats().catch(() => {});
+        await loadReleaseHistory().catch(() => {});
+      }
+      if (state.activeTab === "notifications") await loadNotifications().catch(() => {});
     } catch (e) {
       if (e.message !== "unauthorized") toast("تعذّر التحديث: " + e.message, true);
     }

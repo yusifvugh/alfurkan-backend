@@ -33,7 +33,11 @@ describe("admin dashboard UI contract", () => {
       "/admin-panel/overview",
       "/admin-panel/config",
       "/admin-panel/notifications/send",
+      "/admin-panel/notifications",
+      "/admin-panel/releases/android/stats",
+      "/admin-panel/releases/android/history",
       "/admin/releases/android",
+      "/admin/releases/android/withdraw",
       "/admin/me",
     ]) {
       expect(js, endpoint).toContain(endpoint);
@@ -61,5 +65,37 @@ describe("admin dashboard UI contract", () => {
   it("no longer offers the developer chat destination", () => {
     expect(html).not.toContain('value="chat"');
     expect(js).not.toMatch(/\bchat\b/);
+  });
+
+  it("is Arabic-first RTL with a light/dark theme toggle", () => {
+    expect(html).toContain('lang="ar"');
+    expect(html).toContain('dir="rtl"');
+    expect(html).toContain('html[data-theme="dark"]');
+    expect(html).toContain('id="themeToggle"');
+    expect(js).toContain("prefers-color-scheme");
+    expect(js).toContain("alfurkan_theme");
+  });
+
+  it("has the update lifecycle card: stats, edit form, withdraw and history", () => {
+    for (const id of ["relStats", "relStatsState", "relBadges", "relWithdrawBtn", "relHistory", "relHistoryState"]) {
+      expect(html, id).toContain(`id="${id}"`);
+    }
+    // The withdraw confirmation must explain the resume re-check.
+    expect(js).toContain("resume");
+    expect(js).toContain("سحب التحديث");
+    // Counts model labels shown next to the numbers.
+    for (const label of ["عُرض", "نقر", "تجاهل", "ثبّت", "نقر/عرض"]) {
+      expect(js, label).toContain(label);
+    }
+  });
+
+  it("renders a notification-center list whose rows open a phone-frame preview", () => {
+    for (const id of ["notifList", "notifListState", "notifRefreshBtn", "notifModal", "notifModalClose", "notifPhoneTitle", "notifPhoneBody", "notifPhoneAction", "notifPhoneRoute", "notifModalMeta"]) {
+      expect(html, id).toContain(`id="${id}"`);
+    }
+    expect(html).toContain('class="phone"');
+    expect(js).toContain("function openNotificationPreview");
+    expect(js).toContain("function renderNotifications");
+    expect(js).toContain("row.addEventListener(\"click\"");
   });
 });

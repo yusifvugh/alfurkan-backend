@@ -3,225 +3,432 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>لوحة تحكم الفرقان — إدارة التطبيق</title>
     <style>
+      /* ── Design tokens: light is the default, dark follows the toggle ── */
       :root {
-        --bg: #f5ebd7;
-        --card: #fdf6e7;
-        --card2: #faf3e3;
-        --ink: #1c221f;
-        --muted: #6b756e;
-        --primary: #135341;
-        --primary-soft: rgba(19, 83, 65, 0.1);
-        --border: rgba(19, 83, 65, 0.18);
-        --accent: #b7791f;
-        --danger: #a33b32;
-        --ok: #2e6b34;
-        --radius: 16px;
+        --bg: #f4f1e9;
+        --surface: #fffdf7;
+        --surface-2: #f8f3e7;
+        --surface-3: #f1ead9;
+        --ink: #17211c;
+        --muted: #68746c;
+        --primary: #0f5c46;
+        --primary-2: #17795c;
+        --primary-soft: rgba(15, 92, 70, 0.1);
+        --gold: #a97724;
+        --gold-soft: rgba(169, 119, 36, 0.14);
+        --danger: #ab3d35;
+        --danger-soft: rgba(171, 61, 53, 0.12);
+        --ok: #2e7137;
+        --ok-soft: rgba(46, 113, 55, 0.13);
+        --info: #2f5f8f;
+        --info-soft: rgba(47, 95, 143, 0.12);
+        --border: #e2dac6;
+        --border-strong: #cfc4a8;
+        --shadow: 0 10px 30px rgba(58, 44, 15, 0.09);
+        --shadow-lg: 0 24px 60px rgba(30, 22, 8, 0.24);
+        --radius: 18px;
+        --radius-sm: 12px;
+        --ring: 0 0 0 3px rgba(15, 92, 70, 0.18);
+      }
+      html[data-theme="dark"] {
+        --bg: #0d1411;
+        --surface: #141d18;
+        --surface-2: #1a251f;
+        --surface-3: #223028;
+        --ink: #e9efe9;
+        --muted: #9aa89f;
+        --primary: #52c39a;
+        --primary-2: #74d4b2;
+        --primary-soft: rgba(82, 195, 154, 0.14);
+        --gold: #dcae5d;
+        --gold-soft: rgba(220, 174, 93, 0.16);
+        --danger: #f07e75;
+        --danger-soft: rgba(240, 126, 117, 0.15);
+        --ok: #74ce87;
+        --ok-soft: rgba(116, 206, 135, 0.14);
+        --info: #85b4e2;
+        --info-soft: rgba(133, 180, 226, 0.14);
+        --border: #2a3a31;
+        --border-strong: #3b5044;
+        --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+        --shadow-lg: 0 28px 70px rgba(0, 0, 0, 0.55);
+        --ring: 0 0 0 3px rgba(82, 195, 154, 0.22);
       }
       * { box-sizing: border-box; }
+      html, body { height: 100%; }
       body {
         margin: 0;
-        min-height: 100vh;
         background: var(--bg);
         color: var(--ink);
-        font-family: system-ui, "Segoe UI", Tahoma, sans-serif;
+        font-family: "SF Arabic", "Noto Naskh Arabic", "Segoe UI", Tahoma, system-ui, sans-serif;
         font-size: 14.5px;
+        line-height: 1.6;
       }
-      button, input, select, textarea {
-        font-family: inherit;
-        font-size: 14px;
-      }
-      h1 { font-size: 22px; margin: 0; color: var(--primary); }
-      h2 { font-size: 16px; margin: 0 0 10px; color: var(--primary); }
-      h3 { font-size: 14px; margin: 16px 0 8px; color: var(--primary); }
+      button, input, select, textarea { font-family: inherit; font-size: 14px; color: inherit; }
+      a { color: var(--primary); }
+      h1, h2, h3 { color: var(--ink); }
+      h1 { font-size: 21px; margin: 0; font-weight: 800; }
+      h2 { font-size: 16px; margin: 0 0 10px; font-weight: 800; }
+      h3 { font-size: 13.5px; margin: 18px 0 8px; font-weight: 800; }
       .muted { color: var(--muted); font-size: 12.5px; }
       .hidden { display: none !important; }
+      .ltr { direction: ltr; text-align: left; }
       .notice {
-        background: rgba(183, 121, 31, 0.12);
-        border: 1px solid rgba(183, 121, 31, 0.35);
-        color: #6d4a10;
-        border-radius: 12px;
-        padding: 10px 12px;
-        line-height: 1.8;
-        margin: 0 0 12px;
+        background: var(--gold-soft);
+        border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+        color: var(--ink);
+        border-radius: var(--radius-sm);
+        padding: 10px 14px;
+        line-height: 1.9;
+        margin: 0 0 14px;
       }
 
-      /* ── Gate ─────────────────────────────────────────────── */
+      /* ── Controls ────────────────────────────────────────── */
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+        background: var(--primary); color: #fff; border: 1px solid transparent;
+        border-radius: 999px; padding: 10px 20px; cursor: pointer;
+        font-weight: 800; transition: filter .15s, transform .05s, background .15s;
+      }
+      html[data-theme="dark"] .btn { color: #07130e; }
+      .btn:hover { filter: brightness(1.06); }
+      .btn:active { transform: translateY(1px); }
+      .btn:disabled { opacity: .55; cursor: default; }
+      .btn.secondary { background: var(--primary-soft); color: var(--primary); border-color: transparent; }
+      .btn.ghost { background: transparent; color: var(--muted); border-color: var(--border); }
+      .btn.danger { background: var(--danger-soft); color: var(--danger); border-color: transparent; }
+      .btn.gold { background: var(--gold-soft); color: var(--gold); }
+      .btn.block { width: 100%; margin-top: 18px; padding: 13px; font-size: 15px; }
+      .btn.small { padding: 6px 14px; font-size: 12.5px; }
+      .icon-btn {
+        background: var(--surface); border: 1px solid var(--border); color: var(--ink);
+        width: 38px; height: 38px; border-radius: 50%; cursor: pointer; font-size: 16px;
+        display: inline-flex; align-items: center; justify-content: center;
+      }
+      .icon-btn:hover { border-color: var(--primary); color: var(--primary); }
+      label.field { display: block; margin: 14px 0 6px; font-weight: 700; font-size: 12.5px; color: var(--muted); }
+      input[type="password"], input[type="text"], input[type="search"], input[type="number"],
+      input[type="url"], select, textarea {
+        width: 100%;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: var(--radius-sm);
+        padding: 10px 12px;
+        color: var(--ink);
+      }
+      textarea { min-height: 84px; resize: vertical; line-height: 1.8; }
+      input:focus, select:focus, textarea:focus { outline: none; border-color: var(--primary); box-shadow: var(--ring); }
+      input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--primary); }
+      fieldset { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 14px; margin: 12px 0 0; }
+      legend { padding: 0 8px; color: var(--muted); font-size: 12px; font-weight: 700; }
+      .radio-row { display: flex; gap: 18px; flex-wrap: wrap; }
+      .radio-row label { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; font-weight: 600; }
+
+      /* ── Sign-in gate ────────────────────────────────────── */
       #gate {
         min-height: 100vh;
         display: grid;
         place-items: center;
-        padding: 16px;
+        padding: 20px;
+        background:
+          radial-gradient(900px 500px at 85% -10%, var(--primary-soft), transparent 60%),
+          radial-gradient(700px 420px at 10% 110%, var(--gold-soft), transparent 60%),
+          var(--bg);
       }
       .gate-card {
-        background: var(--card);
+        background: var(--surface);
         border: 1px solid var(--border);
-        border-radius: 22px;
-        padding: 30px 28px;
-        max-width: 440px;
+        border-radius: 26px;
+        padding: 34px 30px;
+        max-width: 460px;
         width: 100%;
-        box-shadow: 0 10px 34px rgba(60, 45, 15, 0.10);
+        box-shadow: var(--shadow-lg);
       }
-      .gate-ornament {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        margin-bottom: 18px;
-      }
+      .gate-ornament { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 18px; }
       .gate-ornament .bar { width: 56px; height: 8px; border-radius: 99px; background: var(--primary); opacity: .75; }
-      .gate-ornament .diamond {
-        width: 22px; height: 22px; background: var(--primary);
-        transform: rotate(45deg); border-radius: 5px;
-      }
-      label.field { display: block; margin: 14px 0 6px; font-weight: 600; font-size: 13px; }
-      input[type="password"], input[type="text"], input[type="search"], input[type="number"],
-      input[type="url"], select, textarea {
-        width: 100%;
-        background: #fffdf7;
-        border: 1px solid var(--border);
-        border-radius: 12px;
-        padding: 10px 12px;
-        color: var(--ink);
-      }
-      textarea { min-height: 84px; resize: vertical; line-height: 1.7; }
-      input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
-      input[type="checkbox"], input[type="radio"] { width: auto; accent-color: var(--primary); }
-      .btn {
-        background: var(--primary);
-        color: #fff;
-        border: 0;
-        border-radius: 99px;
-        padding: 11px 22px;
-        cursor: pointer;
-        font-weight: 700;
-      }
-      .btn:hover { filter: brightness(1.08); }
-      .btn:disabled { opacity: .55; cursor: default; }
-      .btn.secondary { background: var(--primary-soft); color: var(--primary); }
-      .btn.gold { background: var(--accent); color: #fff; }
-      .btn.block { width: 100%; margin-top: 18px; padding: 13px; font-size: 15px; }
+      .gate-ornament .diamond { width: 22px; height: 22px; background: var(--primary); transform: rotate(45deg); border-radius: 5px; }
       .error {
-        background: rgba(163, 59, 50, 0.09);
-        color: var(--danger);
-        border: 1px solid rgba(163, 59, 50, 0.3);
-        border-radius: 12px;
-        padding: 10px 12px;
-        margin-top: 14px;
-        line-height: 1.7;
+        background: var(--danger-soft); color: var(--danger);
+        border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+        border-radius: var(--radius-sm); padding: 10px 12px; margin-top: 14px; line-height: 1.8;
+      }
+      kbd {
+        background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px;
+        padding: 1px 6px; font-family: ui-monospace, Consolas, monospace; font-size: 12px;
       }
 
-      /* ── App shell ────────────────────────────────────────── */
+      /* ── App shell ───────────────────────────────────────── */
+      .app { display: grid; grid-template-columns: 258px minmax(0, 1fr); min-height: 100vh; }
+      .sidebar {
+        background: var(--surface);
+        border-inline-end: 1px solid var(--border);
+        padding: 22px 16px;
+        display: flex; flex-direction: column; gap: 18px;
+        position: sticky; top: 0; height: 100vh;
+      }
+      .brand { display: flex; align-items: center; gap: 11px; padding: 0 6px; }
+      .brand-mark {
+        width: 40px; height: 40px; border-radius: 13px; flex: none;
+        background: linear-gradient(145deg, var(--primary), var(--primary-2));
+        color: #fff; display: grid; place-items: center; font-weight: 900; font-size: 18px;
+        box-shadow: 0 6px 16px var(--primary-soft);
+      }
+      .brand-name { font-weight: 900; font-size: 16px; line-height: 1.3; }
+      .brand-sub { color: var(--muted); font-size: 11px; font-weight: 600; }
+      nav.tabs { display: flex; flex-direction: column; gap: 5px; }
+      .tab {
+        display: flex; align-items: center; gap: 10px;
+        background: transparent; border: 1px solid transparent; color: var(--muted);
+        border-radius: 12px; padding: 10px 13px; cursor: pointer; font-weight: 700;
+        text-align: start; width: 100%; transition: background .15s, color .15s;
+      }
+      .tab:hover { color: var(--primary); background: var(--primary-soft); }
+      .tab.active { background: var(--primary); color: #fff; }
+      html[data-theme="dark"] .tab.active { color: #07130e; }
+      .tab .tab-ico { font-size: 15px; width: 20px; text-align: center; }
+      .sidebar-foot { margin-top: auto; padding: 12px 6px 0; border-top: 1px dashed var(--border); line-height: 1.8; }
+      .shell { min-width: 0; display: flex; flex-direction: column; }
       header.topbar {
-        position: sticky; top: 0; z-index: 5;
-        background: rgba(245, 235, 215, 0.92);
-        backdrop-filter: blur(6px);
+        position: sticky; top: 0; z-index: 20;
+        background: color-mix(in srgb, var(--bg) 86%, transparent);
+        backdrop-filter: blur(10px);
         border-bottom: 1px solid var(--border);
-        padding: 12px 18px;
+        padding: 12px 22px;
         display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
       }
       header.topbar .spacer { flex: 1; }
-      nav.tabs {
-        display: flex; gap: 6px; flex-wrap: wrap;
-        padding: 12px 18px 0;
-        max-width: 1240px; margin: 0 auto;
-      }
-      .tab {
-        background: transparent; border: 1px solid transparent;
-        color: var(--muted); border-radius: 99px;
-        padding: 9px 18px; cursor: pointer; font-weight: 700;
-      }
-      .tab:hover { color: var(--primary); }
-      .tab.active { background: var(--primary); color: #fff; }
-      main { max-width: 1240px; margin: 0 auto; padding: 18px; }
+      .conn { color: var(--muted); font-size: 11.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .whoami { font-size: 12px; font-weight: 700; color: var(--primary); background: var(--primary-soft); border-radius: 999px; padding: 4px 12px; }
+      main { max-width: 1280px; width: 100%; margin: 0 auto; padding: 22px; }
+
+      /* ── Cards, stats, panels ────────────────────────────── */
       .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
       .stat {
-        background: var(--card); border: 1px solid var(--border);
-        border-radius: var(--radius); padding: 16px; text-align: center;
-        cursor: pointer;
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 16px; cursor: pointer;
+        transition: transform .12s, border-color .12s, box-shadow .12s;
       }
-      .stat:hover { border-color: var(--primary); }
-      .stat .num { font-size: 26px; font-weight: 800; color: var(--primary); }
-      .stat .lab { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-      .toolbar {
-        background: var(--card); border: 1px solid var(--border);
-        border-radius: var(--radius); padding: 14px;
-        display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;
-        margin-bottom: 16px; align-items: end;
-      }
-      .layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; align-items: start; }
-      @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+      .stat:hover { border-color: var(--primary); transform: translateY(-1px); box-shadow: var(--shadow); }
+      .stat .num { font-size: 25px; font-weight: 900; color: var(--primary); line-height: 1.2; }
+      .stat .lab { color: var(--muted); font-size: 12px; margin-top: 3px; }
       .panel {
-        background: var(--card); border: 1px solid var(--border);
-        border-radius: var(--radius); padding: 16px;
-        margin-bottom: 16px;
+        background: var(--surface); border: 1px solid var(--border);
+        border-radius: var(--radius); padding: 18px; margin-bottom: 16px;
+        box-shadow: var(--shadow);
       }
-      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start; }
-      @media (max-width: 820px) { .grid2 { grid-template-columns: 1fr; } }
+      .panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+      .panel-head h2 { margin: 0; }
+      .panel-head .spacer { flex: 1; }
+      .toolbar {
+        background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+        padding: 14px; display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+        gap: 10px; margin-bottom: 16px; align-items: end; box-shadow: var(--shadow);
+      }
+      .toolbar .field { margin-top: 0; }
+      .layout { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; align-items: start; }
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+      @media (max-width: 980px) {
+        .layout, .grid2 { grid-template-columns: 1fr; }
+      }
+      @media (max-width: 900px) {
+        .app { grid-template-columns: 1fr; }
+        .sidebar { position: static; height: auto; border-inline-end: 0; border-bottom: 1px solid var(--border); padding: 14px; }
+        nav.tabs { flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+        .tab { width: auto; white-space: nowrap; padding: 8px 13px; }
+        .sidebar-foot { display: none; }
+        main { padding: 14px; }
+        header.topbar { padding: 10px 14px; }
+        .conn { display: none; }
+      }
+
+      /* ── Rows, chips, details ────────────────────────────── */
       .row-card {
-        border: 1px solid var(--border);
-        background: #fffdf7;
-        border-radius: 14px;
-        padding: 12px 14px;
-        margin-bottom: 10px;
-        cursor: pointer;
+        border: 1px solid var(--border); background: var(--surface-2);
+        border-radius: 14px; padding: 12px 14px; margin-bottom: 10px; cursor: pointer;
+        transition: border-color .12s, box-shadow .12s;
       }
       .row-card:hover { border-color: var(--primary); }
-      .row-card.selected { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary-soft); }
-      .row-card.unanswered { border-inline-start: 4px solid var(--accent); }
+      .row-card.selected { border-color: var(--primary); box-shadow: var(--ring); }
+      .row-card.unanswered { border-inline-start: 4px solid var(--gold); }
       .row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-      .ref { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--primary); font-weight: 700; }
-      .excerpt { margin: 8px 0 4px; line-height: 1.7; }
+      .ref { font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--primary); font-weight: 800; }
+      .excerpt { margin: 8px 0 4px; line-height: 1.75; }
       .meta { color: var(--muted); font-size: 12px; display: flex; gap: 12px; flex-wrap: wrap; margin-top: 4px; }
       .chip {
-        display: inline-block; padding: 2px 10px; border-radius: 99px;
-        font-size: 11.5px; font-weight: 700; border: 1px solid var(--border);
-        background: var(--card2); color: var(--primary);
+        display: inline-block; padding: 2px 10px; border-radius: 999px;
+        font-size: 11.5px; font-weight: 800; border: 1px solid var(--border);
+        background: var(--surface-3); color: var(--ink);
       }
-      .chip.st-received { background: #f3e5c3; }
-      .chip.st-under_review { background: #dcebe4; }
-      .chip.st-investigating { background: #fbe3c8; }
-      .chip.st-in_progress { background: #d9e6f5; }
-      .chip.st-waiting_for_info { background: #eadcf5; }
-      .chip.st-resolved { background: #d7ecd9; color: #2e6b34; }
-      .chip.st-cannot_reproduce { background: #e8e8e8; color: #555; }
-      .chip.st-declined { background: #f6d9d6; color: var(--danger); }
-      .chip.pr-critical { background: #a33b32; color: #fff; border-color: #a33b32; }
-      .chip.pr-high { background: #f6d9d6; color: var(--danger); }
+      .chip.st-received { background: var(--gold-soft); }
+      .chip.st-under_review { background: var(--primary-soft); }
+      .chip.st-investigating { background: var(--gold-soft); }
+      .chip.st-in_progress { background: var(--info-soft); color: var(--info); }
+      .chip.st-waiting_for_info { background: var(--info-soft); }
+      .chip.st-resolved { background: var(--ok-soft); color: var(--ok); }
+      .chip.st-cannot_reproduce { background: var(--surface-3); color: var(--muted); }
+      .chip.st-declined { background: var(--danger-soft); color: var(--danger); }
+      .chip.pr-critical { background: var(--danger); color: #fff; border-color: var(--danger); }
+      .chip.pr-high { background: var(--danger-soft); color: var(--danger); }
       .chip.badge-count { background: var(--primary); color: #fff; border-color: var(--primary); }
-      .chip.ok { background: #d7ecd9; color: var(--ok); }
-      .chip.warn { background: #fbe3c8; color: #7a4b08; }
-      .kv { display: grid; grid-template-columns: 130px 1fr; gap: 6px 12px; font-size: 13.5px; }
-      .kv dt { color: var(--muted); font-weight: 600; }
-      .kv dd { margin: 0; line-height: 1.7; word-break: break-word; }
-      .thread-msg {
-        border-radius: 14px; padding: 10px 14px; margin: 8px 0; line-height: 1.8;
-        max-width: 92%;
-      }
-      .thread-msg.mine { background: #e7f0ea; border: 1px solid var(--border); }
+      html[data-theme="dark"] .chip.badge-count { color: #07130e; }
+      .chip.ok { background: var(--ok-soft); color: var(--ok); }
+      .chip.warn { background: var(--gold-soft); color: var(--gold); }
+      .chip.danger { background: var(--danger-soft); color: var(--danger); }
+      .kv { display: grid; grid-template-columns: 140px 1fr; gap: 7px 14px; font-size: 13.5px; }
+      .kv dt { color: var(--muted); font-weight: 700; }
+      .kv dd { margin: 0; line-height: 1.75; word-break: break-word; }
+      .thread-msg { border-radius: 14px; padding: 10px 14px; margin: 8px 0; line-height: 1.8; max-width: 92%; }
+      .thread-msg.mine { background: var(--surface-3); border: 1px solid var(--border); }
       .thread-msg.theirs { background: var(--primary); color: #fff; margin-inline-start: auto; }
+      html[data-theme="dark"] .thread-msg.theirs { color: #07130e; }
       .thread-msg .t { font-size: 11px; opacity: .75; display: block; margin-top: 4px; }
       .note-box {
-        background: #fbeecb; border: 1px dashed rgba(183, 121, 31, .5);
-        border-radius: 12px; padding: 10px 12px; margin: 8px 0; line-height: 1.7;
+        background: var(--gold-soft); border: 1px dashed color-mix(in srgb, var(--gold) 50%, transparent);
+        border-radius: 12px; padding: 10px 12px; margin: 8px 0; line-height: 1.75;
       }
       .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; align-items: end; }
       .actions .grow { flex: 1; min-width: 160px; }
-      .toast {
-        position: fixed; bottom: 20px; inset-inline-start: 50%; transform: translateX(50%);
-        background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 99px;
-        box-shadow: 0 8px 24px rgba(0,0,0,.25); z-index: 50; font-weight: 700;
-      }
-      .toast.err { background: var(--danger); }
       .empty { text-align: center; color: var(--muted); padding: 36px 10px; line-height: 1.9; }
-      kbd { background: var(--card2); border: 1px solid var(--border); border-radius: 6px; padding: 1px 6px; font-family: ui-monospace, monospace; font-size: 12px; }
+      .toast {
+        position: fixed; bottom: 22px; inset-inline-start: 50%; transform: translateX(50%);
+        background: var(--primary); color: #fff; padding: 12px 22px; border-radius: 999px;
+        box-shadow: var(--shadow-lg); z-index: 80; font-weight: 800; max-width: min(92vw, 540px);
+        text-align: center;
+      }
+      html[data-theme="dark"] .toast { color: #07130e; }
+      .toast.err { background: var(--danger); color: #fff; }
 
-      /* ── Feature flags ───────────────────────────────────── */
+      /* ── Overview hero ──────────────────────────────────── */
+      .hero {
+        background: linear-gradient(135deg, var(--primary), var(--primary-2));
+        color: #fff; border-radius: 22px; padding: 24px 26px; margin-bottom: 18px;
+        box-shadow: var(--shadow); position: relative; overflow: hidden;
+      }
+      html[data-theme="dark"] .hero { color: #07130e; }
+      .hero::after {
+        content: ""; position: absolute; inset-inline-start: -60px; bottom: -80px;
+        width: 220px; height: 220px; border-radius: 50%;
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .hero h2 { color: inherit; margin: 0 0 4px; font-size: 20px; }
+      .hero p { margin: 0; opacity: .88; line-height: 1.9; }
+      .hero .hero-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      .hero .hero-chip {
+        background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.25);
+        border-radius: 999px; padding: 3px 12px; font-size: 12px; font-weight: 700;
+      }
+
+      /* ── Notifications ──────────────────────────────────── */
+      .notif-layout { grid-template-columns: 1.05fr 0.95fr; }
+      .preview-phone {
+        background: var(--surface-2); border: 1px solid var(--border); border-radius: 20px;
+        padding: 16px; min-height: 140px;
+      }
+      .preview-card {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+        padding: 13px 15px; box-shadow: var(--shadow);
+      }
+      .preview-card .pt { font-weight: 800; }
+      .preview-card .pb { margin-top: 4px; line-height: 1.8; color: var(--ink); }
+      .preview-card .pm { margin-top: 8px; color: var(--muted); font-size: 11.5px; }
+      .notif-row { position: relative; }
+      .notif-row .notif-row-title { font-weight: 800; }
+      .notif-row .notif-row-body { color: var(--muted); margin-top: 3px; line-height: 1.7;
+        display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+      .notif-kind {
+        width: 34px; height: 34px; border-radius: 11px; flex: none;
+        display: inline-grid; place-items: center;
+        background: var(--primary-soft); color: var(--primary);
+      }
+      .notif-kind svg { width: 18px; height: 18px; fill: currentColor; }
+      .notif-head { display: flex; gap: 10px; align-items: flex-start; }
+      .notif-head .grow { flex: 1; min-width: 0; }
+
+      /* ── Phone frame + preview modal ────────────────────── */
+      .modal-backdrop {
+        position: fixed; inset: 0; background: rgba(10, 16, 13, 0.5);
+        display: grid; place-items: center; padding: 16px; z-index: 70;
+        backdrop-filter: blur(3px);
+      }
+      .modal {
+        background: var(--surface); border: 1px solid var(--border); border-radius: 22px;
+        padding: 20px; width: 100%; max-width: 560px; box-shadow: var(--shadow-lg);
+        max-height: 92vh; overflow: auto;
+      }
+      .modal-head { display: flex; align-items: center; gap: 10px; }
+      .modal-head h2 { margin: 0; flex: 1; }
+      .modal-body { margin: 12px 0; line-height: 1.8; }
+      .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+      .phone {
+        width: min(320px, 100%); margin: 6px auto 16px;
+        background: #101613; border: 8px solid #1c2620; border-radius: 38px;
+        padding: 14px 10px 18px; position: relative; color: #fff;
+        box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), var(--shadow-lg);
+      }
+      .phone-notch {
+        width: 92px; height: 18px; background: #1c2620; border-radius: 0 0 14px 14px;
+        margin: -14px auto 8px;
+      }
+      .phone-status { display: flex; justify-content: space-between; font-size: 10px; opacity: .7; padding: 0 8px 8px; }
+      .phone-app { background: #f5f1e6; border-radius: 24px; padding: 14px 10px 18px; min-height: 260px; color: #17211c; }
+      .phone-clock { text-align: center; font-size: 34px; font-weight: 300; color: #17211c; margin: 6px 0 14px; letter-spacing: 1px; }
+      .push-card {
+        background: rgba(255,255,255,.92); border-radius: 16px; padding: 11px 12px;
+        box-shadow: 0 8px 24px rgba(20, 30, 25, .18); backdrop-filter: blur(6px);
+      }
+      .push-head { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #5c6861; }
+      .push-head .app-icon {
+        width: 22px; height: 22px; border-radius: 6px; background: #0f5c46; color: #fff;
+        display: grid; place-items: center; font-size: 11px; font-weight: 900;
+      }
+      .push-head .push-time { margin-inline-start: auto; }
+      .push-title { font-weight: 800; margin-top: 7px; font-size: 13.5px; }
+      .push-body { font-size: 12.5px; line-height: 1.7; margin-top: 2px; color: #3c4741; }
+      .push-action { margin-top: 8px; font-size: 11.5px; font-weight: 800; color: #0f5c46; }
+      .phone-deeplink {
+        margin: 14px 6px 0; font-size: 11px; color: #5c6861;
+        background: rgba(15, 92, 70, .08); border-radius: 10px; padding: 8px 10px;
+      }
+      .phone-deeplink b { color: #0f5c46; }
+      .notif-meta { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+
+      /* ── Release card ──────────────────────────────────── */
+      .release-grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; align-items: start; }
+      @media (max-width: 980px) { .release-grid { grid-template-columns: 1fr; } }
+      .release-head { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+      .release-version { font-size: 26px; font-weight: 900; color: var(--primary); line-height: 1.2; }
+      .release-code { color: var(--muted); font-weight: 700; font-size: 12.5px; }
+      .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 9px; margin: 14px 0 6px; }
+      .kpi {
+        background: var(--surface-2); border: 1px solid var(--border); border-radius: 13px;
+        padding: 10px 12px; text-align: center;
+      }
+      .kpi .n { font-size: 20px; font-weight: 900; color: var(--ink); line-height: 1.3; }
+      .kpi .l { font-size: 11px; color: var(--muted); font-weight: 700; }
+      .kpi.highlight { background: var(--primary-soft); border-color: transparent; }
+      .kpi.highlight .n { color: var(--primary); }
+      .rel-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+      .rel-links a { text-decoration: none; }
+      .timeline { display: grid; gap: 9px; }
+      .timeline-item {
+        display: flex; gap: 10px; align-items: flex-start;
+        background: var(--surface-2); border: 1px solid var(--border); border-radius: 13px; padding: 9px 12px;
+      }
+      .timeline-dot {
+        width: 9px; height: 9px; border-radius: 50%; background: var(--primary); margin-top: 7px; flex: none;
+      }
+      .timeline-item.withdraw .timeline-dot { background: var(--danger); }
+      .timeline-item .grow { flex: 1; min-width: 0; }
+      .timeline-item .t { color: var(--muted); font-size: 11.5px; }
+
+      /* ── Feature flags ─────────────────────────────────── */
       .feature-list { display: grid; gap: 10px; margin: 12px 0; }
       .feature-row {
         display: flex; align-items: center; justify-content: space-between; gap: 14px;
-        background: #fffdf7; border: 1px solid var(--border); border-radius: 14px;
+        background: var(--surface-2); border: 1px solid var(--border); border-radius: 14px;
         padding: 12px 14px;
       }
       .feature-row small { display: block; color: var(--muted); margin-top: 2px; }
@@ -234,34 +441,12 @@
       .param-table td.val { word-break: break-word; }
       .pending-row {
         display: flex; align-items: center; gap: 10px;
-        background: #fffdf7; border: 1px solid var(--border);
+        background: var(--surface-2); border: 1px solid var(--border);
         border-radius: 12px; padding: 8px 12px; margin-bottom: 6px;
       }
-      .pending-row code { color: var(--primary); font-weight: 700; }
+      .pending-row code { color: var(--primary); font-weight: 800; }
       .pending-row .val { flex: 1; word-break: break-word; }
-      .pending-row button { border: 0; background: transparent; color: var(--danger); cursor: pointer; font-weight: 700; }
-
-      /* ── Notification preview + modal ───────────────────── */
-      .preview-phone {
-        background: #fffdf7; border: 1px solid var(--border); border-radius: 18px;
-        padding: 12px; min-height: 120px;
-      }
-      .preview-card {
-        background: var(--card2); border: 1px solid var(--border); border-radius: 14px;
-        padding: 12px 14px; box-shadow: 0 2px 8px rgba(60,45,15,.06);
-      }
-      .preview-card .pt { font-weight: 800; color: var(--ink); }
-      .preview-card .pb { margin-top: 4px; line-height: 1.7; }
-      .preview-card .pm { margin-top: 6px; color: var(--muted); font-size: 11.5px; }
-      .modal-backdrop {
-        position: fixed; inset: 0; background: rgba(20, 25, 22, 0.45);
-        display: grid; place-items: center; padding: 16px; z-index: 60;
-      }
-      .modal {
-        background: var(--card); border-radius: 20px; padding: 20px;
-        width: 100%; max-width: 520px; box-shadow: 0 18px 50px rgba(0,0,0,.3);
-      }
-      .modal-body { margin: 12px 0; line-height: 1.8; }
+      .pending-row button { border: 0; background: transparent; color: var(--danger); cursor: pointer; font-weight: 800; }
     </style>
     <!-- Firebase (compat) for developer Google sign-in. Config values are
          public client config served by /admin-panel/public-config. -->
@@ -269,235 +454,290 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
   </head>
   <body>
-    <!-- ── Token gate ─────────────────────────────────────── -->
+    <!-- ── Sign-in gate ───────────────────────────────────── -->
     <section id="gate">
       <form class="gate-card" id="gateForm">
         <div class="gate-ornament"><span class="bar"></span><span class="diamond"></span><span class="bar"></span></div>
         <h1>لوحة تحكم الفرقان</h1>
-        <p class="muted" style="line-height:1.8">إدارة بلاغات المستخدمين والرد عليهم، والإشعارات، وإصدارات التطبيق، وميزات التطبيق الحيّة.</p>
+        <p class="muted" style="line-height:1.9">إدارة بلاغات المستخدمين والرد عليهم، ومركز الإشعارات، وإصدارات التطبيق ودورة حياتها، وميزات التطبيق الحيّة.</p>
         <button class="btn gold block" id="googleBtn" type="button">الدخول بجوجل — حساب المطوّر</button>
-        <p class="muted" style="line-height:1.8">الدخول مقصور على حساب مطوّر جوجل المسجل في الخادم (DEVELOPER_GOOGLE_EMAIL). أي حساب آخر يُرفض تلقائيًا.</p>
+        <p class="muted" style="line-height:1.9">الدخول مقصور على حساب مطوّر جوجل المسجل في الخادم (DEVELOPER_GOOGLE_EMAIL). أي حساب آخر يُرفض تلقائيًا.</p>
         <label class="field" for="apiBaseInput">رابط واجهة الـ API</label>
-        <input type="text" id="apiBaseInput" dir="ltr" style="text-align:left" />
-        <p class="muted" style="line-height:1.8">اتركه افتراضيًا عند فتح اللوحة من نفس النطاق. عند التشغيل المحلي غيّره إلى <br /><kbd dir="ltr">http://localhost:PORT/api/v1</kbd></p>
+        <input type="text" id="apiBaseInput" class="ltr" />
+        <p class="muted" style="line-height:1.9">اتركه افتراضيًا عند فتح اللوحة من نفس النطاق. عند التشغيل المحلي غيّره إلى <kbd class="ltr">http://localhost:PORT/api/v1</kbd></p>
         <div class="error hidden" id="gateError"></div>
       </form>
     </section>
 
     <!-- ── Dashboard ──────────────────────────────────────── -->
-    <section id="app" class="hidden">
-      <header class="topbar">
-        <h1>لوحة تحكم الفرقان</h1>
-        <span class="muted" id="connState"></span>
-        <span class="spacer"></span>
-        <button class="btn secondary" id="refreshBtn" type="button">تحديث</button>
-        <button class="btn gold" id="logoutBtn" type="button">خروج</button>
-      </header>
+    <section id="app" class="app hidden">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark">ف</span>
+          <span>
+            <span class="brand-name">الفرقان</span><br />
+            <span class="brand-sub">لوحة الإدارة</span>
+          </span>
+        </div>
+        <nav class="tabs" id="tabs" role="tablist" aria-label="أقسام اللوحة">
+          <button class="tab active" type="button" data-tab="overview" data-permission="dashboard.read" role="tab"><span class="tab-ico">◈</span> نظرة عامة</button>
+          <button class="tab" type="button" data-tab="feedback" data-permission="feedback.read" role="tab"><span class="tab-ico">✉</span> البلاغات</button>
+          <button class="tab" type="button" data-tab="notifications" data-permission="notifications.read" role="tab"><span class="tab-ico">♢</span> الإشعارات</button>
+          <button class="tab" type="button" data-tab="updates" data-permission="release.read" role="tab"><span class="tab-ico">↻</span> التحديثات</button>
+          <button class="tab" type="button" data-tab="config" data-permission="config.read" role="tab"><span class="tab-ico">⚙</span> ميزات التطبيق</button>
+        </nav>
+        <div class="sidebar-foot muted">
+          الصلاحيات تُفرض في الخادم على كل طلب.<br />
+          <span id="whoami"></span>
+        </div>
+      </aside>
 
-      <nav class="tabs" id="tabs" role="tablist" aria-label="أقسام اللوحة">
-        <button class="tab active" type="button" data-tab="overview" data-permission="dashboard.read" role="tab">نظرة عامة</button>
-        <button class="tab" type="button" data-tab="feedback" data-permission="feedback.read" role="tab">البلاغات</button>
-        <button class="tab" type="button" data-tab="notifications" data-permission="notifications.send" role="tab">الإشعارات</button>
-        <button class="tab" type="button" data-tab="updates" data-permission="release.read" role="tab">التحديثات</button>
-        <button class="tab" type="button" data-tab="config" data-permission="config.read" role="tab">ميزات التطبيق</button>
-      </nav>
+      <div class="shell">
+        <header class="topbar">
+          <h1>لوحة تحكم الفرقان</h1>
+          <span class="conn" id="connState"></span>
+          <span class="spacer"></span>
+          <button class="icon-btn" id="themeToggle" type="button" title="تبديل المظهر الفاتح/الداكن" aria-label="تبديل المظهر">☾</button>
+          <button class="btn secondary" id="refreshBtn" type="button">تحديث</button>
+          <button class="btn ghost" id="logoutBtn" type="button">خروج</button>
+        </header>
 
-      <main>
-        <!-- ── Overview ────────────────────────────────────── -->
-        <section class="tab-panel" id="tab-overview" role="tabpanel">
-          <h2 style="margin:4px 0 10px">إحصاءات البلاغات</h2>
-          <div class="stats" id="statsRow"></div>
-          <h2 style="margin:4px 0 10px">حالة النظام</h2>
-          <div class="stats" id="overviewGrid"></div>
-          <p class="muted" id="overviewSys" style="margin-bottom:14px"></p>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px">
-            <a class="btn secondary" id="linkCrashlytics" target="_blank" rel="noopener" href="#">الكراش ليتيكس</a>
-            <a class="btn secondary" id="linkAnalytics" target="_blank" rel="noopener" href="#">التحليلات</a>
-            <a class="btn secondary" id="linkPerformance" target="_blank" rel="noopener" href="#">الأداء</a>
-          </div>
-        </section>
-
-        <!-- ── Feedback ────────────────────────────────────── -->
-        <section class="tab-panel hidden" id="tab-feedback" role="tabpanel">
-          <div class="toolbar">
-            <div>
-              <label class="field" for="statusFilter">الحالة</label>
-              <select id="statusFilter"></select>
-            </div>
-            <div>
-              <label class="field" for="categoryFilter">التصنيف</label>
-              <select id="categoryFilter"></select>
-            </div>
-            <div>
-              <label class="field" for="priorityFilter">الأولوية</label>
-              <select id="priorityFilter">
-                <option value="">الكل</option>
-                <option value="critical">حرجة</option>
-                <option value="high">عالية</option>
-                <option value="medium">متوسطة</option>
-                <option value="low">منخفضة</option>
-              </select>
-            </div>
-            <div>
-              <label class="field" for="searchInput">بحث نصي (في المحمّل)</label>
-              <input type="search" id="searchInput" placeholder="نص الرسالة أو المرجع…" />
-            </div>
-            <div>
-              <label class="field" for="unansweredOnly">العرض</label>
-              <select id="unansweredOnly">
-                <option value="">كل البلاغات</option>
-                <option value="1">بدون رد فقط</option>
-              </select>
-            </div>
-          </div>
-
-          <div class="layout">
-            <section class="panel" aria-label="قائمة البلاغات">
-              <h2 id="listTitle">البلاغات</h2>
-              <div id="list"></div>
-              <div style="text-align:center; margin-top:12px">
-                <button class="btn secondary hidden" id="moreBtn" type="button">تحميل مزيد</button>
+        <main>
+          <!-- ── Overview ─────────────────────────────────── -->
+          <section class="tab-panel" id="tab-overview" role="tabpanel">
+            <div class="hero">
+              <h2>أهلًا بك في مركز إدارة الفرقان</h2>
+              <p>متابعة البلاغات، بث الإشعارات، وإدارة التحديثات وميزات التطبيق من مكان واحد.</p>
+              <div class="hero-chips">
+                <span class="hero-chip" id="heroReleaseChip">التحديثات</span>
+                <span class="hero-chip" id="heroFeedbackChip">البلاغات</span>
               </div>
-            </section>
+            </div>
+            <h2>إحصاءات البلاغات</h2>
+            <div class="stats" id="statsRow"></div>
+            <h2>حالة النظام</h2>
+            <div class="stats" id="overviewGrid"></div>
+            <p class="muted" id="overviewSys" style="margin-bottom:14px"></p>
+            <div class="actions" style="margin-bottom:18px">
+              <a class="btn secondary" id="linkCrashlytics" target="_blank" rel="noopener" href="#">الكراش ليتيكس</a>
+              <a class="btn secondary" id="linkAnalytics" target="_blank" rel="noopener" href="#">التحليلات</a>
+              <a class="btn secondary" id="linkPerformance" target="_blank" rel="noopener" href="#">الأداء</a>
+            </div>
+          </section>
 
-            <section class="panel" id="detailPanel" aria-label="تفاصيل البلاغ">
-              <div class="empty" id="detailEmpty">
-                اختر بلاغًا من القائمة لعرض تفاصيله والرد على صاحبه.
-              </div>
-              <div id="detailBody" class="hidden">
-                <h2 id="dRef"></h2>
-                <div id="dChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
-                <h3>بيانات البلاغ</h3>
-                <dl class="kv" id="dKv"></dl>
-                <div id="dDiagWrap">
-                  <h3>التشخيصات المرفقة</h3>
-                  <dl class="kv" id="dDiag"></dl>
-                </div>
-                <div id="dAttachWrap">
-                  <h3>المرفقات</h3>
-                  <p class="muted" id="dAttach"></p>
-                </div>
-
-                <h3>سجل الردود</h3>
-                <div id="dThread"></div>
-
-                <h3>الرد على المستخدم</h3>
-                <textarea id="replyText" placeholder="اكتب ردك… سيصل المستخدم في مركز إشعارات التطبيق."></textarea>
-                <div class="actions">
-                  <button class="btn" id="sendReplyBtn" type="button">إرسال الرد</button>
-                  <label class="muted" style="display:flex;gap:6px;align-items:center">
-                    <input type="checkbox" id="replyAdvance" />
-                    تعليم «قيد التنفيذ» مع الرد
-                  </label>
-                </div>
-
-                <h3>الحالة والأولوية</h3>
-                <div class="actions">
-                  <div class="grow">
-                    <label class="field" for="dStatus">الحالة</label>
-                    <select id="dStatus"></select>
-                  </div>
-                  <div class="grow">
-                    <label class="field" for="dPriority">الأولوية</label>
-                    <select id="dPriority">
-                      <option value="critical">حرجة</option>
-                      <option value="high">عالية</option>
-                      <option value="medium">متوسطة</option>
-                      <option value="low">منخفضة</option>
-                    </select>
-                  </div>
-                  <button class="btn secondary" id="saveMetaBtn" type="button">حفظ</button>
-                </div>
-
-                <h3>ملاحظات داخلية (لا تصل للمستخدم)</h3>
-                <div id="dNotes"></div>
-                <textarea id="noteText" placeholder="ملاحظة داخلية لفريق التطوير…"></textarea>
-                <div class="actions">
-                  <button class="btn gold" id="sendNoteBtn" type="button">إضافة ملاحظة</button>
-                </div>
-
-                <h3>سجل الحالات</h3>
-                <div id="dHistory" class="muted" style="line-height:1.9"></div>
-              </div>
-            </section>
-          </div>
-        </section>
-
-        <!-- ── Notifications ───────────────────────────────── -->
-        <section class="tab-panel hidden" id="tab-notifications" role="tabpanel">
-          <section class="panel" aria-label="إرسال إعلان">
-            <h2>إرسال إعلان للتطبيق</h2>
-            <p class="muted">يصل فورًا عبر FCM ويُحفظ في مركز إشعارات التطبيق. راجع المعاينة قبل التأكيد.</p>
-            <div class="grid2">
+          <!-- ── Feedback ─────────────────────────────────── -->
+          <section class="tab-panel hidden" id="tab-feedback" role="tabpanel">
+            <div class="toolbar">
               <div>
+                <label class="field" for="statusFilter">الحالة</label>
+                <select id="statusFilter"></select>
+              </div>
+              <div>
+                <label class="field" for="categoryFilter">التصنيف</label>
+                <select id="categoryFilter"></select>
+              </div>
+              <div>
+                <label class="field" for="priorityFilter">الأولوية</label>
+                <select id="priorityFilter">
+                  <option value="">الكل</option>
+                  <option value="critical">حرجة</option>
+                  <option value="high">عالية</option>
+                  <option value="medium">متوسطة</option>
+                  <option value="low">منخفضة</option>
+                </select>
+              </div>
+              <div>
+                <label class="field" for="searchInput">بحث نصي (في المحمّل)</label>
+                <input type="search" id="searchInput" placeholder="نص الرسالة أو المرجع…" />
+              </div>
+              <div>
+                <label class="field" for="unansweredOnly">العرض</label>
+                <select id="unansweredOnly">
+                  <option value="">كل البلاغات</option>
+                  <option value="1">بدون رد فقط</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="layout">
+              <section class="panel" aria-label="قائمة البلاغات">
+                <h2 id="listTitle">البلاغات</h2>
+                <div id="list"></div>
+                <div style="text-align:center; margin-top:12px">
+                  <button class="btn secondary hidden" id="moreBtn" type="button">تحميل مزيد</button>
+                </div>
+              </section>
+
+              <section class="panel" id="detailPanel" aria-label="تفاصيل البلاغ">
+                <div class="empty" id="detailEmpty">
+                  اختر بلاغًا من القائمة لعرض تفاصيله والرد على صاحبه.
+                </div>
+                <div id="detailBody" class="hidden">
+                  <h2 id="dRef"></h2>
+                  <div id="dChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px"></div>
+                  <h3>بيانات البلاغ</h3>
+                  <dl class="kv" id="dKv"></dl>
+                  <div id="dDiagWrap">
+                    <h3>التشخيصات المرفقة</h3>
+                    <dl class="kv" id="dDiag"></dl>
+                  </div>
+                  <div id="dAttachWrap">
+                    <h3>المرفقات</h3>
+                    <p class="muted" id="dAttach"></p>
+                  </div>
+
+                  <h3>سجل الردود</h3>
+                  <div id="dThread"></div>
+
+                  <h3>الرد على المستخدم</h3>
+                  <textarea id="replyText" placeholder="اكتب ردك… سيصل المستخدم في مركز إشعارات التطبيق."></textarea>
+                  <div class="actions">
+                    <button class="btn" id="sendReplyBtn" type="button">إرسال الرد</button>
+                    <label class="muted" style="display:flex;gap:6px;align-items:center">
+                      <input type="checkbox" id="replyAdvance" />
+                      تعليم «قيد التنفيذ» مع الرد
+                    </label>
+                  </div>
+
+                  <h3>الحالة والأولوية</h3>
+                  <div class="actions">
+                    <div class="grow">
+                      <label class="field" for="dStatus">الحالة</label>
+                      <select id="dStatus"></select>
+                    </div>
+                    <div class="grow">
+                      <label class="field" for="dPriority">الأولوية</label>
+                      <select id="dPriority">
+                        <option value="critical">حرجة</option>
+                        <option value="high">عالية</option>
+                        <option value="medium">متوسطة</option>
+                        <option value="low">منخفضة</option>
+                      </select>
+                    </div>
+                    <button class="btn secondary" id="saveMetaBtn" type="button">حفظ</button>
+                  </div>
+
+                  <h3>ملاحظات داخلية (لا تصل للمستخدم)</h3>
+                  <div id="dNotes"></div>
+                  <textarea id="noteText" placeholder="ملاحظة داخلية لفريق التطوير…"></textarea>
+                  <div class="actions">
+                    <button class="btn gold" id="sendNoteBtn" type="button">إضافة ملاحظة</button>
+                  </div>
+
+                  <h3>سجل الحالات</h3>
+                  <div id="dHistory" class="muted" style="line-height:1.9"></div>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <!-- ── Notifications ────────────────────────────── -->
+          <section class="tab-panel hidden" id="tab-notifications" role="tabpanel">
+            <div class="grid2 notif-layout">
+              <section class="panel" aria-label="إرسال إعلان" data-permission="notifications.send">
+                <div class="panel-head"><h2>إرسال إعلان للتطبيق</h2></div>
+                <p class="muted">يصل فورًا عبر FCM ويُحفظ في مركز إشعارات التطبيق. راجع المعاينة قبل التأكيد.</p>
                 <label class="field" for="annTitle">العنوان</label>
                 <input type="text" id="annTitle" maxlength="120" placeholder="عنوان الإعلان…" />
                 <label class="field" for="annBody">النص</label>
                 <textarea id="annBody" maxlength="600" placeholder="نص الإعلان…"></textarea>
-                <label class="field" for="annKind">النوع</label>
-                <select id="annKind">
-                  <option value="announcement">إعلان عام</option>
-                  <option value="maintenance">صيانة</option>
-                  <option value="custom">مخصص</option>
-                </select>
-                <label class="field" for="annRoute">يفتح عند النقر</label>
-                <select id="annRoute">
-                  <option value="reader">القارئ (الرئيسية)</option>
-                  <option value="releases">تحديث التطبيق</option>
-                  <option value="prayer">مواقيت الصلاة</option>
-                  <option value="azkar">الأذكار</option>
-                  <option value="khatma">الختمة</option>
-                  <option value="settings">إعدادات الإشعارات</option>
-                </select>
+                <div class="grid2" style="gap:12px">
+                  <div>
+                    <label class="field" for="annKind">النوع</label>
+                    <select id="annKind">
+                      <option value="announcement">إعلان عام</option>
+                      <option value="maintenance">صيانة</option>
+                      <option value="custom">مخصص</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="field" for="annRoute">يفتح عند النقر</label>
+                    <select id="annRoute">
+                      <option value="reader">القارئ (الرئيسية)</option>
+                      <option value="releases">تحديث التطبيق</option>
+                      <option value="prayer">مواقيت الصلاة</option>
+                      <option value="azkar">الأذكار</option>
+                      <option value="khatma">الختمة</option>
+                      <option value="settings">إعدادات الإشعارات</option>
+                    </select>
+                  </div>
+                </div>
                 <label class="field" for="annTarget">معرّف مستخدم محدد (اختياري)</label>
-                <input type="text" id="annTarget" dir="ltr" style="text-align:left" placeholder="فارغ = بث لكل المستخدمين" />
+                <input type="text" id="annTarget" class="ltr" placeholder="فارغ = بث لكل المستخدمين" />
                 <label class="field" for="annExpiry">ينتهي بعد (أيام، اختياري)</label>
                 <input type="number" id="annExpiry" min="1" max="365" step="1" />
-              </div>
-              <div>
-                <h3 style="margin-top:0">معاينة</h3>
+                <h3>معاينة حيّة</h3>
                 <div class="preview-phone" id="annPreview"></div>
                 <div class="actions">
                   <button class="btn" id="annSendBtn" type="button">إرسال الإعلان</button>
                   <span class="muted" id="annState" role="status"></span>
                 </div>
-              </div>
+              </section>
+
+              <section class="panel" aria-label="مركز الإشعارات">
+                <div class="panel-head">
+                  <h2>مركز الإشعارات</h2>
+                  <span class="spacer"></span>
+                  <button class="btn secondary small" id="notifRefreshBtn" type="button">تحديث القائمة</button>
+                </div>
+                <p class="muted">أحدث الإشعارات المرسلة من التطبيق واللوحة. اضغط أي صف لمعاينته كما يظهر على الهاتف.</p>
+                <div id="notifList"></div>
+                <p class="muted" id="notifListState"></p>
+              </section>
             </div>
           </section>
-        </section>
 
-        <!-- ── Updates ─────────────────────────────────────── -->
-        <section class="tab-panel hidden" id="tab-updates" role="tabpanel">
-          <section class="panel" aria-label="الإصدار الحالي">
-            <h2>الإصدار المنشور حاليًا</h2>
-            <dl class="kv" id="relCurrent"></dl>
-          </section>
-          <section class="panel" aria-label="نشر إصدار">
-            <h2>نشر إصدار / تحديث</h2>
-            <p class="muted">يُحدّث سجل الإصدار الذي يقرأه التطبيق عند الإقلاع. «إجباري» يمنع الاستخدام حتى التحديث، و«اختياري» يمكن تجاهله. مع «إعلان» يُبث إشعار تحديث ويلزم لذلك صلاحية إرسال الإشعارات.</p>
-            <div class="grid2">
-              <div>
-                <label class="field" for="relName">اسم الإصدار (مثال 1.1.0)</label>
-                <input type="text" id="relName" maxlength="40" placeholder="1.1.0" />
-                <label class="field" for="relCode">كود الإصدار (رقم صحيح متزايد)</label>
-                <input type="number" id="relCode" min="1" step="1" placeholder="2" />
-                <label class="field" for="relMin">أدنى كود مدعوم (0 = بلا حد)</label>
-                <input type="number" id="relMin" min="0" step="1" placeholder="0" />
-                <label class="field" for="relApk">رابط الـ APK</label>
-                <input type="url" id="relApk" dir="ltr" style="text-align:left" placeholder="https://…" />
-                <label class="field" for="relStore">رابط المتجر (اختياري)</label>
-                <input type="url" id="relStore" dir="ltr" style="text-align:left" placeholder="https://…" />
-              </div>
-              <div>
+          <!-- ── Updates ──────────────────────────────────── -->
+          <section class="tab-panel hidden" id="tab-updates" role="tabpanel">
+            <div class="release-grid">
+              <section class="panel" aria-label="الإصدار الحالي" id="relCard">
+                <div class="panel-head">
+                  <h2>إصدار التطبيق</h2>
+                  <div id="relBadges" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+                </div>
+                <dl class="kv" id="relCurrent"></dl>
+                <div class="rel-links">
+                  <a class="btn secondary small" id="relApkLink" target="_blank" rel="noopener" href="#">تحميل APK</a>
+                  <a class="btn secondary small" id="relStoreLink" target="_blank" rel="noopener" href="#">صفحة المتجر</a>
+                </div>
+                <h3>تفاعل المستخدمين مع التحديث</h3>
+                <div class="kpis" id="relStats"></div>
+                <p class="muted" id="relStatsState"></p>
+                <div class="actions" style="margin-top:14px">
+                  <button class="btn danger" id="relWithdrawBtn" type="button" data-permission="release.write">سحب التحديث</button>
+                </div>
+              </section>
+
+              <section class="panel" aria-label="نشر إصدار" data-permission="release.write">
+                <div class="panel-head"><h2>نشر إصدار / تحديث</h2></div>
+                <p class="muted">يُحدّث سجل الإصدار الذي يقرأه التطبيق عند الإقلاع وعند العودة للمقدمة. «إجباري» يمنع الاستخدام حتى التحديث، و«اختياري» يمكن تجاهله. مع «إعلان» يُبث إشعار تحديث ويلزم لذلك صلاحية إرسال الإشعارات.</p>
+                <div class="grid2" style="gap:14px">
+                  <div>
+                    <label class="field" for="relName">اسم الإصدار (مثال 1.1.0)</label>
+                    <input type="text" id="relName" maxlength="40" placeholder="1.1.0" />
+                    <label class="field" for="relCode">كود الإصدار (رقم صحيح متزايد)</label>
+                    <input type="number" id="relCode" min="1" step="1" placeholder="2" />
+                    <label class="field" for="relMin">أدنى كود مدعوم (0 = بلا حد)</label>
+                    <input type="number" id="relMin" min="0" step="1" placeholder="0" />
+                  </div>
+                  <div>
+                    <label class="field" for="relApk">رابط الـ APK</label>
+                    <input type="url" id="relApk" class="ltr" placeholder="https://…" />
+                    <label class="field" for="relStore">رابط المتجر (اختياري)</label>
+                    <input type="url" id="relStore" class="ltr" placeholder="https://…" />
+                  </div>
+                </div>
                 <label class="field" for="relTitle">عنوان الحوار</label>
                 <input type="text" id="relTitle" maxlength="120" />
                 <label class="field" for="relMsg">نص الحوار</label>
                 <textarea id="relMsg" maxlength="600"></textarea>
 
-                <fieldset style="border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-top:12px">
-                  <legend class="muted" style="padding:0 6px">نوع التحديث</legend>
-                  <label style="display:block;margin:6px 0"><input type="radio" name="relMode" id="relModeForced" value="forced" /> إجباري — لا يمكن تجاهله</label>
-                  <label style="display:block;margin:6px 0"><input type="radio" name="relMode" id="relModeOptional" value="optional" checked /> اختياري — يمكن التأجيل</label>
+                <fieldset>
+                  <legend>نوع التحديث</legend>
+                  <div class="radio-row">
+                    <label><input type="radio" name="relMode" id="relModeForced" value="forced" /> إجباري — لا يمكن تجاهله</label>
+                    <label><input type="radio" name="relMode" id="relModeOptional" value="optional" checked /> اختياري — يمكن التأجيل</label>
+                  </div>
                 </fieldset>
 
                 <label class="field" data-permission="notifications.send"><input type="checkbox" id="relAnnounce" /> إرسال إعلان تحديث للمستخدمين مع النشر</label>
@@ -512,88 +752,128 @@
                   <button class="btn" id="relPublishBtn" type="button">نشر الإصدار</button>
                   <span class="muted" id="relState" role="status"></span>
                 </div>
-              </div>
+              </section>
             </div>
-          </section>
-        </section>
 
-        <!-- ── Remote Config ───────────────────────────────── -->
-        <section class="tab-panel hidden" id="tab-config" role="tabpanel">
-          <section class="panel" aria-label="ميزات التطبيق">
-            <h2>ميزات التطبيق</h2>
-            <p class="notice">تأثير فوري بدون إصدار: هذه القيم تُحفظ في Firebase Remote Config ويقرأها التطبيق عند أول تحديث، فلا حاجة لنشر نسخة جديدة.</p>
-            <p class="muted" id="cfgSource"></p>
-            <div class="feature-list">
-              <label class="feature-row" for="cfgUpdateCheck">
-                <span><strong>فحص التحديثات</strong><small>إظهار حوار التحديث عند توفر إصدار جديد.</small></span>
-                <input type="checkbox" id="cfgUpdateCheck" />
-              </label>
-              <label class="feature-row" for="cfgFeedback">
-                <span><strong>البلاغات والاقتراحات</strong><small>السماح للمستخدمين بإرسال البلاغات من داخل التطبيق.</small></span>
-                <input type="checkbox" id="cfgFeedback" />
-              </label>
-              <label class="feature-row" for="cfgLiquidGlass">
-                <span><strong>التصميم الزجاجي (Liquid Glass)</strong><small>تفعيل المظهر الزجاجي الجديد في واجهات التطبيق.</small></span>
-                <input type="checkbox" id="cfgLiquidGlass" />
-              </label>
-              <label class="feature-row" for="cfgMinVersion">
-                <span><strong>أدنى إصدار مدعوم (كود)</strong><small>0 = بلا حد. أي إصدار أقدم يُطلب منه التحديث إجباريًا.</small></span>
-                <input type="number" id="cfgMinVersion" min="0" step="1" />
-              </label>
-            </div>
-            <div class="actions">
-              <button class="btn" id="cfgSaveBtn" type="button" data-permission="config.update">حفظ الميزات</button>
-              <span class="muted" id="cfgState" role="status"></span>
-            </div>
+            <section class="panel" aria-label="سجل تغييرات الإصدار">
+              <div class="panel-head">
+                <h2>سجل التغييرات</h2>
+                <span class="spacer"></span>
+                <button class="btn secondary small" id="relHistoryBtn" type="button">تحديث السجل</button>
+              </div>
+              <div class="timeline" id="relHistory"></div>
+              <p class="muted" id="relHistoryState"></p>
+            </section>
           </section>
 
-          <section class="panel" aria-label="محرر عام" data-permission="config.update">
-            <h2>محرر عام (مفتاح / قيمة)</h2>
-            <p class="muted">أضف أي معامل آخر يقرأه التطبيق. المفاتيح: أحرف وأرقام وشرطة سفلية فقط، والقيمة نص غير فارغ. المفاتيح المعروفة أعلاه تخضع لتحقق صارم من النوع.</p>
-            <div class="toolbar" style="margin-bottom:8px">
-              <div>
-                <label class="field" for="cfgGenericKey">المفتاح</label>
-                <input type="text" id="cfgGenericKey" dir="ltr" style="text-align:left" placeholder="my_feature_flag" />
+          <!-- ── Remote Config ────────────────────────────── -->
+          <section class="tab-panel hidden" id="tab-config" role="tabpanel">
+            <section class="panel" aria-label="ميزات التطبيق">
+              <h2>ميزات التطبيق</h2>
+              <p class="notice">تأثير فوري بدون إصدار: هذه القيم تُحفظ في Firebase Remote Config ويقرأها التطبيق عند أول تحديث، فلا حاجة لنشر نسخة جديدة.</p>
+              <p class="muted" id="cfgSource"></p>
+              <div class="feature-list">
+                <label class="feature-row" for="cfgUpdateCheck">
+                  <span><strong>فحص التحديثات</strong><small>إظهار حوار التحديث عند توفر إصدار جديد.</small></span>
+                  <input type="checkbox" id="cfgUpdateCheck" />
+                </label>
+                <label class="feature-row" for="cfgFeedback">
+                  <span><strong>البلاغات والاقتراحات</strong><small>السماح للمستخدمين بإرسال البلاغات من داخل التطبيق.</small></span>
+                  <input type="checkbox" id="cfgFeedback" />
+                </label>
+                <label class="feature-row" for="cfgLiquidGlass">
+                  <span><strong>التصميم الزجاجي (Liquid Glass)</strong><small>تفعيل المظهر الزجاجي الجديد في واجهات التطبيق.</small></span>
+                  <input type="checkbox" id="cfgLiquidGlass" />
+                </label>
+                <label class="feature-row" for="cfgMinVersion">
+                  <span><strong>أدنى إصدار مدعوم (كود)</strong><small>0 = بلا حد. أي إصدار أقدم يُطلب منه التحديث إجباريًا.</small></span>
+                  <input type="number" id="cfgMinVersion" min="0" step="1" />
+                </label>
               </div>
-              <div>
-                <label class="field" for="cfgGenericValue">القيمة</label>
-                <input type="text" id="cfgGenericValue" dir="ltr" style="text-align:left" placeholder="true" />
+              <div class="actions">
+                <button class="btn" id="cfgSaveBtn" type="button" data-permission="config.update">حفظ الميزات</button>
+                <span class="muted" id="cfgState" role="status"></span>
               </div>
-              <div>
-                <button class="btn secondary" id="cfgGenericAddBtn" type="button">إضافة للقائمة</button>
-              </div>
-            </div>
-            <div id="cfgGenericList"></div>
-            <div class="actions">
-              <button class="btn" id="cfgGenericSaveBtn" type="button" disabled>حفظ المفاتيح المضافة</button>
-              <span class="muted" id="cfgGenericState" role="status"></span>
-            </div>
-          </section>
+            </section>
 
-          <section class="panel" aria-label="كل المعاملات">
-            <h2>كل المعاملات الحالية</h2>
-            <p class="muted">القيم الفعلية كما يراها التطبيق (المنشورة أو الافتراضية عند غيابها).</p>
-            <div style="overflow-x:auto">
-              <table class="param-table">
-                <thead><tr><th>المفتاح</th><th>القيمة</th><th>المصدر</th></tr></thead>
-                <tbody id="cfgAllList"></tbody>
-              </table>
-            </div>
+            <section class="panel" aria-label="محرر عام" data-permission="config.update">
+              <h2>محرر عام (مفتاح / قيمة)</h2>
+              <p class="muted">أضف أي معامل آخر يقرأه التطبيق. المفاتيح: أحرف وأرقام وشرطة سفلية فقط، والقيمة نص غير فارغ. المفاتيح المعروفة أعلاه تخضع لتحقق صارم من النوع.</p>
+              <div class="toolbar" style="margin-bottom:8px">
+                <div>
+                  <label class="field" for="cfgGenericKey">المفتاح</label>
+                  <input type="text" id="cfgGenericKey" class="ltr" placeholder="my_feature_flag" />
+                </div>
+                <div>
+                  <label class="field" for="cfgGenericValue">القيمة</label>
+                  <input type="text" id="cfgGenericValue" class="ltr" placeholder="true" />
+                </div>
+                <div>
+                  <button class="btn secondary" id="cfgGenericAddBtn" type="button">إضافة للقائمة</button>
+                </div>
+              </div>
+              <div id="cfgGenericList"></div>
+              <div class="actions">
+                <button class="btn" id="cfgGenericSaveBtn" type="button" disabled>حفظ المفاتيح المضافة</button>
+                <span class="muted" id="cfgGenericState" role="status"></span>
+              </div>
+            </section>
+
+            <section class="panel" aria-label="كل المعاملات">
+              <h2>كل المعاملات الحالية</h2>
+              <p class="muted">القيم الفعلية كما يراها التطبيق (المنشورة أو الافتراضية عند غيابها).</p>
+              <div style="overflow-x:auto">
+                <table class="param-table">
+                  <thead><tr><th>المفتاح</th><th>القيمة</th><th>المصدر</th></tr></thead>
+                  <tbody id="cfgAllList"></tbody>
+                </table>
+              </div>
+            </section>
           </section>
-        </section>
-      </main>
+        </main>
+      </div>
     </section>
 
     <div class="toast hidden" id="toast"></div>
 
+    <!-- ── Generic confirmation ───────────────────────────── -->
     <div class="modal-backdrop hidden" id="confirmModal" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
       <div class="modal">
         <h2 id="confirmTitle"></h2>
         <div class="modal-body" id="confirmBody"></div>
-        <div class="actions" style="justify-content:flex-end">
+        <div class="modal-actions">
           <button class="btn secondary" id="confirmCancel" type="button">إلغاء</button>
           <button class="btn" id="confirmOk" type="button">تأكيد</button>
         </div>
+      </div>
+    </div>
+
+    <!-- ── Notification preview (phone frame) ────────────── -->
+    <div class="modal-backdrop hidden" id="notifModal" role="dialog" aria-modal="true" aria-labelledby="notifModalTitle">
+      <div class="modal">
+        <div class="modal-head">
+          <h2 id="notifModalTitle">معاينة الإشعار</h2>
+          <button class="icon-btn" id="notifModalClose" type="button" aria-label="إغلاق">×</button>
+        </div>
+        <div class="phone">
+          <div class="phone-notch"></div>
+          <div class="phone-status"><span>٩:٤١</span><span>▮▮▮ ⌁</span></div>
+          <div class="phone-app">
+            <div class="phone-clock">9:41</div>
+            <div class="push-card">
+              <div class="push-head">
+                <span class="app-icon">ف</span>
+                <span>الفرقان</span>
+                <span class="push-time">الآن</span>
+              </div>
+              <div class="push-title" id="notifPhoneTitle"></div>
+              <div class="push-body" id="notifPhoneBody"></div>
+              <div class="push-action" id="notifPhoneAction"></div>
+            </div>
+            <div class="phone-deeplink">يفتح عند النقر: <b id="notifPhoneRoute"></b></div>
+          </div>
+        </div>
+        <div class="notif-meta" id="notifModalMeta"></div>
       </div>
     </div>
 
