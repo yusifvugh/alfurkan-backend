@@ -17,6 +17,7 @@ export const PERMISSIONS = [
   "users.read",
   "users.suspend",
   "users.privacy",
+  "data.delete",
   "admins.read",
   "admins.manage",
   "admins.revoke",
@@ -63,6 +64,9 @@ const MVP = new Set<Permission>([
   "release.read",
   "release.write",
   "audit.read",
+  "users.read",
+  "users.privacy",
+  "data.delete",
 ]);
 
 export function isMvpPermission(p: Permission): boolean {
@@ -87,6 +91,7 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "chat.write",
     "users.read",
     "users.privacy",
+    "data.delete",
     "notifications.read",
     "monitoring.read",
     "config.read",

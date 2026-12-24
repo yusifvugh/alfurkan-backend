@@ -108,11 +108,12 @@ export async function notifyFeedbackTelegram(
   attachments: TelegramAttachment[],
 ): Promise<{ message: boolean; media: number }> {
   const lines = [
-    `📩 بلاغ جديد ${record.referenceId}`,
+    `📩 بلاغ جديد — ${record.referenceId}`,
     `النوع: ${record.type} / ${record.category}`,
     record.title ? `العنوان: ${record.title}` : "",
     `الإصدار: ${record.appVersion}`,
     `المستخدم: ${record.uid}`,
+    `💬 للرد عليه: https://alfurkan-backend.vercel.app/admin.html#chat=${record.uid}`,
     "",
     record.message.slice(0, 1500),
   ].filter((l) => l !== "");

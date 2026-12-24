@@ -330,6 +330,36 @@ export async function markNotificationRead(
   });
 }
 
+/** Deletes one notification and every per-user read row that points at it. */
+export async function deleteNotification(store: Store, notificationId: string): Promise<boolean> {
+  const path = notificationsPath(notificationId);
+  if (!(await store.get(path))) return false;
+  const reads = (await store.query("notification_reads", {
+    where: [["notificationId", "==", notificationId]],
+    limit: 500,
+  })) as Array<{ uid?: string }>;
+  for (const r of reads) {
+    if (!r.uid) continue;
+    await store.delete(readPath(r.uid, notificationId));
+  }
+  await store.delete(path);
+  return true;
+}
+
+/** Clears the whole notification center. Returns how many were removed. */
+export async function deleteAllNotifications(
+  store: Store,
+  limit = 500,
+): Promise<{ deleted: number; remaining: boolean }> {
+  const rows = (await store.query("notifications", { limit })) as Array<{ notificationId?: string }>;
+  let deleted = 0;
+  for (const row of rows) {
+    if (!row.notificationId) continue;
+    if (await deleteNotification(store, row.notificationId)) deleted++;
+  }
+  return { deleted, remaining: rows.length >= limit };
+}
+
 export async function markAllNotificationsRead(
   store: Store,
   uid: string,

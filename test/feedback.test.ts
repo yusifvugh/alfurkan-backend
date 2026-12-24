@@ -20,14 +20,23 @@ function depsWithUser() {
 }
 
 describe("feedback submission (service)", () => {
-  it("persists a validated report and returns an id", async () => {
+  it("issues a reference and stores no report", async () => {
     const deps = makeDeps();
+    let delivered: { referenceId: string; uid: string } | null = null;
     const r = await submitFeedback(deps.store, identity({ uid: "user-1" }), body, "req", {
       idempotencyKey: "key-1",
       ttlMs: 1000,
+      onAccepted: async (record) => {
+        delivered = { referenceId: record.referenceId, uid: record.uid };
+      },
     });
     expect(r.status).toBe("accepted");
-    expect(deps.store.rows("feedback")).toHaveLength(1);
+    expect(r.referenceId).toMatch(/^AFQ-FB-\d{4}-\d{6}$/);
+    // Reports live on Telegram only: nothing lands in Firestore.
+    expect(deps.store.rows("feedback")).toHaveLength(0);
+    expect(delivered).not.toBeNull();
+    expect(delivered!.uid).toBe("user-1");
+    expect(delivered!.referenceId).toBe(r.referenceId);
   });
 
   it("rejects unbounded diagnostics", async () => {
@@ -60,7 +69,7 @@ describe("feedback submission (service)", () => {
     const b = await submitFeedback(deps.store, identity({ uid: "user-1" }), body, "req", opts);
     expect(b.feedbackId).toBe(a.feedbackId);
     expect(b.status).toBe("replayed");
-    expect(deps.store.rows("feedback")).toHaveLength(1);
+    expect(deps.store.rows("feedback")).toHaveLength(0);
   });
 
   it("rejects the same key with a different payload (409)", async () => {
@@ -133,6 +142,6 @@ describe("feedback endpoint (HTTP)", () => {
     const a = await call(makeAppHandler(deps), { method: "POST", url: "/feedback", headers: h(), body });
     const b = await call(makeAppHandler(deps), { method: "POST", url: "/feedback", headers: h(), body });
     expect((a.body as { feedbackId: string }).feedbackId).toBe((b.body as { feedbackId: string }).feedbackId);
-    expect(deps.store.rows("feedback")).toHaveLength(1);
+    expect(deps.store.rows("feedback")).toHaveLength(0);
   });
 });

@@ -1,5 +1,6 @@
 import type { AppConfig } from "../src/config/env.js";
 import type { Deps } from "../src/routes/router.js";
+import type { UserAdmin, AuthUserSummary } from "../src/services/userAdminService.js";
 import type { Identity, TokenVerifier, VerifiedToken } from "../src/services/authService.js";
 import type { AdminUserReader } from "../src/services/mfaService.js";
 import type { InvitationCrypto } from "../src/services/invitationService.js";
@@ -101,12 +102,26 @@ export interface TestDeps extends Deps {
   store: MemoryStore;
 }
 
+export class FakeUserAdmin implements UserAdmin {
+  users: AuthUserSummary[] = [];
+  deleted: string[] = [];
+  async list(opts?: { pageToken?: string; maxResults?: number }) {
+    const limit = opts?.maxResults ?? 50;
+    return { users: this.users.slice(0, limit) };
+  }
+  async delete(uid: string) {
+    this.deleted.push(uid);
+    this.users = this.users.filter((u) => u.uid !== uid);
+  }
+}
+
 export function makeDeps(over: Partial<Deps> = {}): TestDeps {
   const store = makeMemoryStore();
   const deps: TestDeps = {
     config: makeConfig(),
     tokenVerifier: new FakeTokenVerifier(new Map()),
     userReader: new FakeUserReader(new Map()),
+    userAdmin: new FakeUserAdmin(),
     crypto: makeCrypto(),
     emailProvider: new RecordingEmailProvider(),
     adminActions: new FakeAdminActions(),

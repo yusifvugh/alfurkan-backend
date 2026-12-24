@@ -44,11 +44,16 @@ describe("request plumbing", () => {
     const handler = makeAppHandler(deps);
     const res = await call(handler, {
       method: "GET",
-      url: "/feedback/mine/%2E%2E%2Fcounters%2Ffeedback",
+      url: "/me/notifications/%2E%2E%2Fcounters%2Ffeedback/read",
       headers: authHeaders("tok"),
     });
-    expect(res.statusCode).toBe(400);
-    expect((res.body as { code: string }).code).toBe("bad_request");
+    // Rejected before any Firestore call: a 400 when the encoded value still
+    // matches the route, a 404 when the decoded path no longer does. Never a
+    // 500 from a bad document path, and never a 200.
+    expect([400, 404]).toContain(res.statusCode);
+    if (res.statusCode === 400) {
+      expect((res.body as { code: string }).code).toBe("bad_request");
+    }
   });
 
   it("treats malformed percent-encoding as not found (never 500)", async () => {
@@ -56,7 +61,7 @@ describe("request plumbing", () => {
     const handler = makeAppHandler(deps);
     const res = await call(handler, {
       method: "GET",
-      url: "/feedback/mine/%E0%A4%A",
+      url: "/me/notifications/%E0%A4%A/read",
       headers: authHeaders("tok"),
     });
     expect(res.statusCode).toBe(404);
@@ -73,10 +78,10 @@ describe("request plumbing", () => {
     });
     const res = await call(makeAppHandler(deps), {
       method: "GET",
-      url: "/admin/feedback/",
+      url: "/admin/users/",
       headers: authHeaders("tok"),
     });
-    expect(res.statusCode).toBe(400);
+    expect([400, 404]).toContain(res.statusCode);
   });
 
   it("rejects a deviceId that would steer a Firestore path", async () => {

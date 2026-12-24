@@ -5,6 +5,7 @@ import type { Membership } from "../domain/membership.js";
 import type { Store } from "../services/store.js";
 import type { AppConfig } from "../config/env.js";
 import type { AdminUserReader } from "../services/mfaService.js";
+import type { UserAdmin } from "../services/userAdminService.js";
 import type { InvitationCrypto } from "../services/invitationService.js";
 import type { EmailProvider } from "../services/emailProvider.js";
 import type { AdminActions } from "../services/adminActions.js";
@@ -21,6 +22,8 @@ export interface Deps {
   config: AppConfig;
   tokenVerifier: TokenVerifier;
   userReader: AdminUserReader;
+  /** Optional so unit tests can run without Firebase Auth admin access. */
+  userAdmin?: UserAdmin;
   crypto: InvitationCrypto;
   emailProvider: EmailProvider;
   adminActions: AdminActions;

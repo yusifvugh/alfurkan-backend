@@ -85,7 +85,7 @@ describe("developer Google login (POST /admin/auth/google)", () => {
     });
     const stats = await call(handler, {
       method: "GET",
-      url: "/admin-panel/stats",
+      url: "/admin-panel/overview",
       headers: authHeaders("google-token"),
     });
     expect(stats.statusCode).toBe(200);

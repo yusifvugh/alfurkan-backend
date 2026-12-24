@@ -23,11 +23,11 @@ describe("admin dashboard UI contract", () => {
   });
 
   it("keeps one section per console area, overview first", () => {
-    const labels = ["نظرة عامة", "البلاغات", "المحادثات", "الإصدارات", "الإشعارات", "ميزات التطبيق", "الفريق والأجهزة"];
+    const labels = ["نظرة عامة", "المحادثات", "المستخدمون", "الإصدارات", "الإشعارات", "البلاغات", "ميزات التطبيق", "الفريق والأجهزة"];
     const positions = labels.map((label) => js.indexOf(label));
     for (const [i, pos] of positions.entries()) expect(pos, labels[i]).toBeGreaterThan(-1);
     for (let i = 1; i < positions.length; i++) expect(positions[i - 1]!).toBeLessThan(positions[i]!);
-    for (const screen of ["overview", "feedback", "chats", "releases", "notifications", "config", "team"]) {
+    for (const screen of ["overview", "chats", "users", "releases", "notifications", "reports", "config", "team"]) {
       expect(html, screen).toContain(`id="s-${screen}"`);
     }
   });
@@ -36,8 +36,8 @@ describe("admin dashboard UI contract", () => {
     for (const endpoint of [
       "/admin/me",
       "/admin-panel/overview",
-      "/admin/feedback",
-      "/admin/feedback/",
+      "/admin/users",
+      "/admin/users/",
       "/admin/threads",
       "/admin/threads/stats",
       "/admin/threads/",
@@ -48,6 +48,9 @@ describe("admin dashboard UI contract", () => {
       "/admin-panel/releases/android/history",
       "/admin-panel/notifications",
       "/admin/notifications/send",
+      "/admin-panel/telegram",
+      "/admin-panel/feedback/purge",
+      "/admin/admins/",
       "/admin-panel/config",
       "/admin/admins",
       "/admin/devices",
@@ -67,10 +70,23 @@ describe("admin dashboard UI contract", () => {
   });
 
   it("confirms destructive release actions and explains the withdraw", () => {
-    expect(js).toContain("سحب");
+    expect(js).toContain("حذف الإصدار");
     expect(js).toContain("إيقاف الإجبار");
     expect(js).toContain("withdraw");
     expect(js).toContain("unpublish");
+  });
+
+  it("deletes data from the console behind a confirmation", () => {
+    expect(js).toContain("method: \"DELETE\"");
+    for (const label of ["حذف الحساب", "حذف الإشعار", "مسح كل الإشعارات", "إزالة إداري"]) {
+      expect(js, label).toContain(label);
+    }
+  });
+
+  it("keeps reports on Telegram and says so", () => {
+    expect(js).toContain("/admin-panel/telegram");
+    expect(js).toContain("تيليجرام");
+    expect(js).not.toContain("/admin/feedback");
   });
 
   it("previews and confirms a notification before sending it", () => {

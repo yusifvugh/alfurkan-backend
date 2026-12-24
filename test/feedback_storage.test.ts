@@ -3,8 +3,8 @@ import { submitFeedback } from "../src/services/feedbackService.js";
 import { notifyFeedbackTelegram, type TelegramAttachment } from "../src/services/telegramService.js";
 import { identity, makeDeps } from "./fakes.js";
 
-// Storage policy (owner decision): attachment bytes live ONLY in Telegram.
-// Firestore records keep metadata (kind/mime/name/bytes) — never base64.
+// Storage policy (owner decision): a report exists only in Telegram. Nothing
+// about it — text, metadata or attachment bytes — is written to Firestore.
 describe("feedback attachment storage policy", () => {
   it("never persists attachment bytes to the store", async () => {
     const deps = makeDeps();
@@ -35,7 +35,9 @@ describe("feedback attachment storage policy", () => {
     const dumpJson = JSON.stringify([...deps.store.dump().values()]);
     expect(dumpJson).not.toContain(sentinel);
     expect(dumpJson).not.toContain("dataBase64");
-    expect(dumpJson).toContain("shot.jpg");
+    // Not even the file name survives: there is no stored report at all.
+    expect(dumpJson).not.toContain("shot.jpg");
+    expect(deps.store.rows("feedback")).toHaveLength(0);
   });
 
   it("groups multiple images into one Telegram album", async () => {

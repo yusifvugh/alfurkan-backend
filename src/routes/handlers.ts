@@ -11,17 +11,12 @@ import {
   acceptInvitation,
 } from "../services/invitationService.js";
 import { registerDevice, refreshDevice, removeDevice, listDevices } from "../services/deviceService.js";
+import { submitFeedback, auditFeedback } from "../services/feedbackService.js";
 import {
-  submitFeedback,
-  auditFeedback,
-  listMyFeedback,
-  getMyFeedback,
-  listAdminFeedback,
-  getAdminFeedback,
-  updateAdminFeedback,
-  FEEDBACK_STATUSES,
-  FEEDBACK_PRIORITIES,
-} from "../services/feedbackService.js";
+  purgeFeedbackCollection,
+  purgeUserData,
+  deleteMembership,
+} from "../services/accountService.js";
 import {
   getRelease,
   getReleaseRecord,
@@ -40,11 +35,14 @@ import {
 import { readRemoteConfig, updateRemoteConfig } from "../services/remoteConfigService.js";
 import {
   notifyFeedbackTelegram,
+  sendTelegramMessage,
   telegramConfig,
 } from "../services/telegramService.js";
 import { writeAudit } from "../services/auditService.js";
 import { configIssuePaths } from "../config/env.js";
 import {
+  deleteAllNotifications,
+  deleteNotification,
   listAdminNotifications,
   listMyNotifications,
   markAllNotificationsRead,
@@ -71,7 +69,7 @@ import {
 } from "../services/threadService.js";
 import { respondWith } from "../http/respond.js";
 import { createHash, randomUUID } from "node:crypto";
-import { AppError, badRequest, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
+import { AppError, badRequest, conflict, forbiddenPermission, notFound, serviceUnavailable } from "../lib/errors.js";
 import { ROLE_PERMISSIONS, roleHasPermission } from "../domain/roles.js";
 import { ensureDeveloperMembership, listAdmins } from "../services/membershipService.js";
 
@@ -543,142 +541,132 @@ function queryOf(ctx: Ctx): Record<string, string> {
   return Object.fromEntries(new URLSearchParams(url.slice(i + 1)));
 }
 
-const pageQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(50).optional(),
-  cursor: nonEmpty(40).optional(),
-  status: z.enum(FEEDBACK_STATUSES).optional(),
+const usersQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+  pageToken: nonEmpty(400).optional(),
 });
 
-const adminPageQuery = pageQuery.extend({
-  category: nonEmpty(40).optional(),
-  referenceId: nonEmpty(40).optional(),
-  appVersion: nonEmpty(40).optional(),
-});
-
-const adminFeedbackPatch = z
-  .object({
-    status: z.enum(FEEDBACK_STATUSES).optional(),
-    priority: z.enum(FEEDBACK_PRIORITIES).optional(),
-    response: nonEmpty(2000).optional(),
-    internalNote: nonEmpty(2000).optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, { message: "empty patch" });
-
-async function myFeedbackHandler(ctx: Ctx) {
-  return listMyFeedback(
-    ctx.deps.store,
-    ctx.identity,
-    parse(pageQuery, queryOf(ctx)),
-  );
+/// Accounts come from Firebase Auth: that is the only list that shows the
+/// throwaway accounts made while testing, including anonymous ones.
+async function adminUsersHandler(ctx: Ctx) {
+  const userAdmin = ctx.deps.userAdmin;
+  if (!userAdmin) throw serviceUnavailable("User directory is not configured");
+  const q = parse(usersQuery, queryOf(ctx));
+  return userAdmin.list({ maxResults: q.limit ?? 50, pageToken: q.pageToken });
 }
 
-async function myFeedbackDetailHandler(ctx: Ctx) {
-  return getMyFeedback(
-    ctx.deps.store,
-    ctx.identity,
-    ctx.params["feedbackId"]!,
-  );
-}
-
-function canReadInternalNotes(ctx: Ctx): boolean {
-  return roleHasPermission(
-    ctx.membership.roleTemplate,
-    "feedback.internal_note.read",
-  );
-}
-
-/// Internal notes are a separate permission from reading a report: an
-/// auditor may triage-read feedback but must never see the team's notes.
-function withoutInternalNotes<T extends { internalNotes: unknown[] }>(
-  ctx: Ctx,
-  record: T,
-): T {
-  if (canReadInternalNotes(ctx)) return record;
-  return { ...record, internalNotes: [] };
-}
-
-async function adminFeedbackListHandler(ctx: Ctx) {
-  const rows = await listAdminFeedback(
-    ctx.deps.store,
-    parse(adminPageQuery, queryOf(ctx)),
-  );
-  return rows.map((row) => withoutInternalNotes(ctx, row));
-}
-
-async function adminFeedbackDetailHandler(ctx: Ctx) {
-  return withoutInternalNotes(
-    ctx,
-    await getAdminFeedback(ctx.deps.store, ctx.params["feedbackId"]!),
-  );
-}
-
-async function adminFeedbackPatchHandler(ctx: Ctx) {
-  const body = parse(adminFeedbackPatch, ctx.body);
-  const role = ctx.membership.roleTemplate;
-  // The route guards feedback.status; each field has its own permission.
-  if (body.response && !roleHasPermission(role, "feedback.reply")) {
-    throw forbiddenPermission();
+/// Deleting an account removes the person's data first, then the Auth user.
+/// An active admin membership blocks it: remove the admin first, so the
+/// console can never delete the account it is signed in as.
+async function adminDeleteUserHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  if (uid === ctx.identity.uid) throw badRequest("You cannot delete your own account");
+  if (await ctx.deps.store.get(`admin_memberships/${uid}`)) {
+    throw conflict("This account is an admin. Remove the admin membership first.");
   }
-  if (body.priority && !roleHasPermission(role, "feedback.priority")) {
-    throw forbiddenPermission();
-  }
-  if (
-    body.internalNote &&
-    !roleHasPermission(role, "feedback.internal_note.write")
-  ) {
-    throw forbiddenPermission();
-  }
-  const updated = await updateAdminFeedback(
-    ctx.deps.store,
-    ctx.identity,
-    ctx.params["feedbackId"]!,
-    body,
-    ctx.requestId,
-  );
-  // A developer reply wakes the user up: durable inbox record + FCM push.
-  // Best-effort: sendNotification never throws for push failures.
-  if (body.response) {
-    await sendNotification(ctx.deps.store, ctx.deps.pushSender, {
-      title: "رد جديد من المطوّر",
-      body: body.response.slice(0, 140),
-      kind: "reply",
-      route: "chat",
-      targetUid: updated.uid,
-      feedbackId: updated.feedbackId,
+  const purged = await purgeUserData(ctx.deps.store, uid);
+  const userAdmin = ctx.deps.userAdmin;
+  if (userAdmin) {
+    await userAdmin.delete(uid).catch((e: unknown) => {
+      // Already gone in Auth is a success, not an error.
+      const code = (e as { code?: string }).code ?? "";
+      if (!code.includes("user-not-found")) throw e;
     });
   }
-  // The patch response carries the whole record: keep the same note gate as
-  // list/detail (a role may change status without reading team notes).
-  return withoutInternalNotes(ctx, updated);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "user.delete",
+    targetType: "user",
+    targetId: uid,
+    requestId: ctx.requestId,
+    changeSummary: `thread:${purged.threadDeleted} devices:${purged.devicesDeleted}`,
+  });
+  return { uid, ...purged };
 }
 
-async function dashboardStatsHandler(ctx: Ctx) {
-  // Counts from the newest ≤100 reports per status (MVP scale); `capped`
-  // flags when a bucket hit the cap so the UI can say numbers are partial.
-  const perStatus = await Promise.all(
-    FEEDBACK_STATUSES.map(async (status) => ({
-      status,
-      rows: await listAdminFeedback(ctx.deps.store, { status, limit: 100 }),
-    })),
+async function adminDeleteNotificationHandler(ctx: Ctx) {
+  const id = ctx.params["notificationId"]!;
+  const deleted = await deleteNotification(ctx.deps.store, id);
+  if (!deleted) throw notFound("Notification not found");
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "notifications.delete",
+    targetType: "notification",
+    targetId: id,
+    requestId: ctx.requestId,
+  });
+  return respondWith(204, undefined);
+}
+
+async function adminDeleteAllNotificationsHandler(ctx: Ctx) {
+  const result = await deleteAllNotifications(ctx.deps.store);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "notifications.delete_all",
+    targetType: "notification",
+    targetId: "all",
+    requestId: ctx.requestId,
+    changeSummary: `${result.deleted} deleted`,
+  });
+  return result;
+}
+
+/// Removing an admin deletes the membership only; the person's account stays.
+async function adminDeleteAdminHandler(ctx: Ctx) {
+  const uid = ctx.params["adminId"]!;
+  if (uid === ctx.identity.uid) throw badRequest("You cannot remove your own admin access");
+  const membership = await ctx.deps.store.get<{ roleTemplate?: string; status?: string }>(
+    `admin_memberships/${uid}`,
   );
-  const byStatus: Record<string, number> = {};
-  const byCategory: Record<string, number> = {};
-  const seen = new Set<string>();
-  let unanswered = 0;
-  let capped = false;
-  for (const { status, rows } of perStatus) {
-    byStatus[status] = rows.length;
-    if (rows.length >= 100) capped = true;
-    for (const r of rows) {
-      if (seen.has(r.feedbackId)) continue;
-      seen.add(r.feedbackId);
-      byCategory[r.category] = (byCategory[r.category] ?? 0) + 1;
-      if ((r.responses ?? []).length === 0 && r.status !== "resolved") {
-        unanswered++;
-      }
+  if (!membership) throw notFound("Admin not found");
+  if (membership.roleTemplate === "owner" && membership.status === "active") {
+    const owners = (await ctx.deps.store.query("admin_memberships", {
+      where: [["roleTemplate", "==", "owner"]],
+      limit: 50,
+    })) as Array<{ status?: string }>;
+    if (owners.filter((o) => o.status === "active").length <= 1) {
+      throw conflict("The last owner cannot be removed");
     }
   }
-  return { total: seen.size, byStatus, byCategory, unanswered, capped };
+  await deleteMembership(ctx.deps.store, uid);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "admin.delete",
+    targetType: "admin",
+    targetId: uid,
+    requestId: ctx.requestId,
+    changeSummary: `role:${membership.roleTemplate ?? "?"}`,
+  });
+  return { uid, deleted: true };
+}
+
+async function adminTelegramStatusHandler(ctx: Ctx) {
+  const cfg = telegramConfig(ctx.deps.config);
+  return { configured: Boolean(cfg), chatId: Boolean(ctx.deps.config.TELEGRAM_CHAT_ID) };
+}
+
+async function adminTelegramTestHandler(ctx: Ctx) {
+  const cfg = telegramConfig(ctx.deps.config);
+  if (!cfg) throw serviceUnavailable("Telegram is not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID)");
+  const sent = await sendTelegramMessage(
+    cfg,
+    "✅ رسالة تجريبية من لوحة الفرقان: البلاغات بتوصل هنا.",
+  );
+  return { sent };
+}
+
+/// Old reports were stored before delivery moved to Telegram; clear them once.
+async function adminPurgeFeedbackHandler(ctx: Ctx) {
+  const result = await purgeFeedbackCollection(ctx.deps.store);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "feedback.purge",
+    targetType: "feedback",
+    targetId: "all",
+    requestId: ctx.requestId,
+    changeSummary: `${result.deleted} removed`,
+  });
+  return result;
 }
 
 /**
@@ -688,7 +676,6 @@ async function dashboardStatsHandler(ctx: Ctx) {
  * Admin-SDK read API, so the console remains their home — links only).
  */
 async function overviewHandler(ctx: Ctx) {
-  const feedback = await dashboardStatsHandler(ctx);
   const [adminDevices, userDeviceRows, notificationRows, invitations, emailPending, adminPending] =
     await Promise.all([
       listDevices(ctx.deps.store).catch(() => []),
@@ -713,7 +700,6 @@ async function overviewHandler(ctx: Ctx) {
   const project = ctx.deps.config.FIREBASE_PROJECT_ID;
   const lastNotification = (notificationRows as Array<Record<string, unknown>>)[0];
   return {
-    feedback,
     release,
     counts: {
       adminDevices: (adminDevices as unknown[]).length,
@@ -846,6 +832,12 @@ function assertJsonText(ctx: Ctx): void {
   if (isMultipart(ctx.headers["content-type"])) {
     throw new AppError("unsupported_media", "Only JSON text messages are accepted");
   }
+}
+
+/// Deprecated: reports are delivered to Telegram and never stored, so there is
+/// nothing to list. Kept so an older app build gets an empty list, not a 404.
+async function myFeedbackStubHandler() {
+  return { items: [], count: 0, deprecated: true };
 }
 
 async function threadSendHandler(ctx: Ctx) {
@@ -1002,20 +994,25 @@ export function buildRoutes(): Route[] {
     // Retraction keeps the record but clears force + minSupportedVersionCode.
     { method: "POST", pattern: "/admin/releases/{platform}/withdraw", policy: "active_admin", permission: "release.write", handler: withdrawReleaseHandler },
     { method: "POST", pattern: "/admin/releases/{platform}/unpublish", policy: "active_admin", permission: "release.write", handler: unpublishReleaseHandler },
+    // Deleting data from the console. Each one is audited.
+    { method: "GET", pattern: "/admin/users", policy: "dashboard_token", permission: "users.read", handler: adminUsersHandler },
+    { method: "DELETE", pattern: "/admin/users/{uid}", policy: "dashboard_token", permission: "users.privacy", handler: adminDeleteUserHandler },
+    { method: "DELETE", pattern: "/admin/admins/{adminId}", policy: "dashboard_token", permission: "admins.manage", handler: adminDeleteAdminHandler },
+    { method: "DELETE", pattern: "/admin-panel/notifications/{notificationId}", policy: "dashboard_token", permission: "data.delete", handler: adminDeleteNotificationHandler },
+    { method: "DELETE", pattern: "/admin-panel/notifications", policy: "dashboard_token", permission: "data.delete", handler: adminDeleteAllNotificationsHandler },
+    { method: "POST", pattern: "/admin-panel/feedback/purge", policy: "dashboard_token", permission: "data.delete", handler: adminPurgeFeedbackHandler },
+    { method: "GET", pattern: "/admin-panel/telegram", policy: "dashboard_token", permission: "notifications.send", handler: adminTelegramStatusHandler },
+    { method: "POST", pattern: "/admin-panel/telegram/test", policy: "dashboard_token", permission: "notifications.send", handler: adminTelegramTestHandler },
     // Chat with the developer: the console side. "stats" is registered before
     // the {uid} route so it is never read as a uid.
-    { method: "GET", pattern: "/admin/threads/stats", policy: "active_admin", permission: "chat.read", handler: adminThreadStatsHandler },
-    { method: "GET", pattern: "/admin/threads", policy: "active_admin", permission: "chat.read", handler: adminThreadsHandler },
-    { method: "GET", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.read", handler: adminThreadHandler },
-    { method: "POST", pattern: "/admin/threads/{uid}/messages", policy: "active_admin", permission: "chat.write", handler: adminThreadReplyHandler },
-    { method: "POST", pattern: "/admin/threads/{uid}/read", policy: "active_admin", permission: "chat.read", handler: adminThreadReadHandler },
-    { method: "PATCH", pattern: "/admin/threads/{uid}", policy: "active_admin", permission: "chat.write", handler: adminThreadStatusHandler },
-    { method: "GET", pattern: "/admin/feedback", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackListHandler },
+    { method: "GET", pattern: "/admin/threads/stats", policy: "dashboard_token", permission: "chat.read", handler: adminThreadStatsHandler },
+    { method: "GET", pattern: "/admin/threads", policy: "dashboard_token", permission: "chat.read", handler: adminThreadsHandler },
+    { method: "GET", pattern: "/admin/threads/{uid}", policy: "dashboard_token", permission: "chat.read", handler: adminThreadHandler },
+    { method: "POST", pattern: "/admin/threads/{uid}/messages", policy: "dashboard_token", permission: "chat.write", handler: adminThreadReplyHandler },
+    { method: "POST", pattern: "/admin/threads/{uid}/read", policy: "dashboard_token", permission: "chat.read", handler: adminThreadReadHandler },
+    { method: "PATCH", pattern: "/admin/threads/{uid}", policy: "dashboard_token", permission: "chat.write", handler: adminThreadStatusHandler },
     { method: "GET", pattern: "/admin/admins", policy: "active_admin", permission: "admins.read", handler: listAdminsHandler },
-    { method: "GET", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.read", handler: adminFeedbackDetailHandler },
-    { method: "PATCH", pattern: "/admin/feedback/{feedbackId}", policy: "active_admin", permission: "feedback.status", handler: adminFeedbackPatchHandler },
     // Static dashboard (public/admin.html) via developer Bearer session.
-    { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "dashboard.read", handler: dashboardStatsHandler },
     { method: "GET", pattern: "/admin-panel/overview", policy: "dashboard_token", permission: "dashboard.read", handler: overviewHandler },
     // Update lifecycle counts + change history for the updates tab.
     { method: "GET", pattern: "/admin-panel/releases/{platform}/stats", policy: "dashboard_token", permission: "release.read", handler: releaseStatsHandler },
@@ -1024,9 +1021,6 @@ export function buildRoutes(): Route[] {
     { method: "GET", pattern: "/admin-panel/notifications", policy: "dashboard_token", permission: "notifications.read", handler: adminNotificationsHandler },
     { method: "GET", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.read", handler: getConfigHandler },
     { method: "PUT", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.update", handler: updateConfigHandler },
-    { method: "GET", pattern: "/admin-panel/feedback", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackListHandler },
-    { method: "GET", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.read", handler: adminFeedbackDetailHandler },
-    { method: "PATCH", pattern: "/admin-panel/feedback/{feedbackId}", policy: "dashboard_token", permission: "feedback.status", handler: adminFeedbackPatchHandler },
     { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },
     { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send", handler: adminSendNotificationHandler },
     // Static dashboard can also broadcast announcements with its token.
@@ -1053,8 +1047,7 @@ export function buildFeedbackRoutes(): Route[] {
       }),
     },
     { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler },
-    { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackHandler },
-    { method: "GET", pattern: "/feedback/mine/{feedbackId}", policy: "authenticated", handler: myFeedbackDetailHandler },
+    { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackStubHandler },
     { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: publicReleaseHandler },
     // Anonymous lifecycle telemetry (shown/tapped/dismissed/installed).
     { method: "POST", pattern: "/releases/{platform}/events", policy: "public", handler: releaseEventHandler },

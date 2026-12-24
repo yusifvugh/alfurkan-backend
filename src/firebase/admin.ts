@@ -8,6 +8,7 @@ import type { RemoteConfigTemplate } from "firebase-admin/remote-config";
 import type { AppConfig } from "../config/env.js";
 import type { TokenVerifier, VerifiedToken } from "../services/authService.js";
 import type { AdminUserReader } from "../services/mfaService.js";
+import type { UserAdmin } from "../services/userAdminService.js";
 import type { AdminActions, GenerateEmailLinkOptions } from "../services/adminActions.js";
 import type { PushSender } from "../services/pushService.js";
 import type { AppCheckVerifier } from "../services/authService.js";
@@ -95,6 +96,35 @@ export function makeUserReader(config: AppConfig): AdminUserReader {
       const u = await getAuth(a).getUser(uid);
       const mf = (u as unknown as { multiFactor?: { enrolledFactors?: Array<{ factorId?: string }> } }).multiFactor;
       return { enrolledFactors: (mf?.enrolledFactors ?? []).map((f) => ({ factorId: f.factorId ?? "" })) };
+    },
+  };
+}
+
+export function makeUserAdmin(config: AppConfig): UserAdmin {
+  const a = getFirebaseApp(config);
+  return {
+    async list(opts) {
+      const page = await getAuth(a).listUsers(
+        Math.min(Math.max(opts?.maxResults ?? 50, 1), 100),
+        opts?.pageToken,
+      );
+      return {
+        users: page.users.map((u) => ({
+          uid: u.uid,
+          ...(u.email ? { email: u.email } : {}),
+          ...(u.phoneNumber ? { phone: u.phoneNumber } : {}),
+          ...(u.displayName ? { displayName: u.displayName } : {}),
+          anonymous: !u.providerData || u.providerData.length === 0,
+          providers: (u.providerData ?? []).map((p) => p.providerId),
+          disabled: u.disabled,
+          ...(u.metadata?.creationTime ? { createdAt: u.metadata.creationTime } : {}),
+          ...(u.metadata?.lastSignInTime ? { lastSignInAt: u.metadata.lastSignInTime } : {}),
+        })),
+        ...(page.pageToken ? { nextPageToken: page.pageToken } : {}),
+      };
+    },
+    async delete(uid: string) {
+      await getAuth(a).deleteUser(uid);
     },
   };
 }
