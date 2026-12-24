@@ -1,6 +1,7 @@
 import { AppError, badRequest, forbiddenPermission, notFound } from "../lib/errors.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
+import { bumpDaily } from "./dailyStats.js";
 import { writeAudit } from "./auditService.js";
 
 /**
@@ -140,7 +141,7 @@ export async function appendMessage(
   surface: ThreadSurface = "app",
 ): Promise<AppendResult> {
   const now = new Date().toISOString();
-  return store.runTransaction(async (tx) => {
+  const result = await store.runTransaction(async (tx) => {
     const existing = await tx.get<ThreadMessage>(messagePath(uid, clientId));
     const current = await tx.get<ThreadRecord>(threadPath(uid));
     if (existing) {
@@ -186,6 +187,13 @@ export async function appendMessage(
     tx.set(threadPath(uid), thread);
     return { thread, message, created: true };
   });
+  // Daily counters for the console. Outside the transaction and best-effort:
+  // a stats counter must never fail a message the user already sent.
+  if (result.created) {
+    await bumpDaily(store, "messages");
+    if (result.thread.messageCount === 1) await bumpDaily(store, "threads");
+  }
+  return result;
 }
 
 /**

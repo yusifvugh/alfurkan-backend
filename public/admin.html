@@ -95,6 +95,18 @@ button.item:hover,.item.hover:hover{background:var(--panel2)}
 .kpi .lab{font-size:12px;color:var(--tx3)}
 .kpi .n{font-size:24px;font-weight:600;margin-top:8px;letter-spacing:-.4px;font-variant-numeric:tabular-nums;text-align:right}
 .kpi .d{font-size:12px;color:var(--tx3);margin-top:4px}
+.chart{width:100%;height:72px;display:block;overflow:visible}
+.chart .bar{fill:var(--acc);opacity:.85}
+.chart .bar.zero{fill:var(--tx3);opacity:.25}
+.chart-axis{display:flex;justify-content:space-between;font-size:11px;color:var(--tx3);margin-top:6px}
+.metric{display:flex;align-items:baseline;gap:8px;margin-top:8px}
+.metric .big{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.metric .unit{font-size:12px;color:var(--tx3)}
+.split-num{font-variant-numeric:tabular-nums}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--tx2)}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;margin-top:8px}
+.fields .f{display:flex;flex-direction:column;gap:4px}
+.fields .f span{font-size:11px;color:var(--tx3)}
 
 /* ── controls ─────────────────────────────────────────── */
 .btn{font-size:12px;padding:8px 16px;border-radius:var(--r-sm);border:1px solid var(--hair2);
@@ -201,13 +213,16 @@ input[type=checkbox]{accent-color:var(--acc);width:16px;height:16px;cursor:point
     </div>
     <div class="scroll" id="screens">
       <section class="screen" id="s-overview"></section>
+      <section class="screen" id="s-stats"></section>
       <section class="screen" id="s-chats"></section>
       <section class="screen" id="s-users"></section>
+      <section class="screen" id="s-devices"></section>
       <section class="screen" id="s-releases"></section>
       <section class="screen" id="s-notifications"></section>
       <section class="screen" id="s-reports"></section>
-      <section class="screen" id="s-config"></section>
+      <section class="screen" id="s-settings"></section>
       <section class="screen" id="s-team"></section>
+      <section class="screen" id="s-audit"></section>
     </div>
   </div>
   <div class="scrim" id="scrim"></div>

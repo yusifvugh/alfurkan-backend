@@ -905,6 +905,17 @@ paths:
               schema: { $ref: '#/components/schemas/ChatThread' }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
+    delete:
+      summary: Delete a user's conversation and its messages (chat.write, audited)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /admin/threads/{uid}/messages:
     post:
       summary: Reply to a conversation as the developer (chat.write; one push per reply)
@@ -995,6 +1006,17 @@ paths:
         '403': { $ref: '#/components/responses/ForbiddenPermission' }
         '503': { description: The user directory is not configured on this deployment }
   /admin/users/{uid}:
+    get:
+      summary: One account - Auth record, status, conversation, devices (users.read)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Account detail
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
     delete:
       summary: "Delete an account: its data first, then the Firebase Auth user (users.privacy, audited)"
       description: >
@@ -1103,6 +1125,149 @@ paths:
                 properties:
                   sent: { type: boolean }
         '503': { description: Telegram is not configured on this deployment }
+  /admin-panel/stats:
+    get:
+      summary: Live statistics computed from the database (analytics.read)
+      description: >
+        Every figure is read at request time from Firebase Auth, Firestore or
+        the daily counters. Figures that cannot be produced from stored data are
+        returned in `unavailable` with the reason instead of being estimated.
+        `days` (7-90, default 30) sets the trend window.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          schema: { type: integer, minimum: 7, maximum: 90, default: 30 }
+      responses:
+        '200':
+          description: Statistics view
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/audit:
+    get:
+      summary: Read the append-only admin activity log (audit.read)
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 60 }
+        - name: before
+          in: query
+          required: false
+          description: Only entries created before this ISO timestamp.
+          schema: { type: string }
+      responses:
+        '200':
+          description: Newest entries first
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/settings:
+    get:
+      summary: Runtime settings - maintenance mode and rate limits (settings.read)
+      responses:
+        '200':
+          description: Current settings, the defaults and the rate-limit catalog
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+    put:
+      summary: Update maintenance mode and/or rate limits (config.update)
+      description: >
+        Validated field by field; every effective change is written to the audit
+        log. Maintenance mode makes app routes answer 503 with the operator's
+        message while the console keeps working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                maintenance:
+                  type: object
+                  properties:
+                    enabled: { type: boolean }
+                    messageAr: { type: string, minLength: 1, maxLength: 300 }
+                rateLimits:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    required: [limit, windowMs]
+                    properties:
+                      limit: { type: integer, minimum: 1, maximum: 1000000 }
+                      windowMs: { type: integer, minimum: 60000, maximum: 86400000 }
+      responses:
+        '200':
+          description: Settings after the update
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/diagnostics:
+    get:
+      summary: Which integrations are wired, presence only (monitoring.read)
+      description: >
+        Booleans and names only - never a secret value: project id, App Check
+        mode, region, missing environment variable names, and whether Firestore,
+        Auth admin, Remote Config, push, Telegram and the email provider are
+        configured.
+      responses:
+        '200':
+          description: Diagnostics
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/devices:
+    get:
+      summary: Registered app devices, newest first (devices.read)
+      responses:
+        '200':
+          description: Devices with masked FCM tokens
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin-panel/devices/{deviceId}:
+    delete:
+      summary: Remove one app device (data.delete)
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Deleted }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /admin/users/{uid}/suspend:
+    post:
+      summary: Suspend or restore an account (users.suspend)
+      description: >
+        Sets the Firebase Auth disabled flag and a marker document, so new
+        sign-ins stop and an existing session fails on its next request. An
+        admin cannot suspend their own account.
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [suspended]
+              properties:
+                suspended: { type: boolean }
+                reasonAr: { type: string, maxLength: 200 }
+      responses:
+        '200':
+          description: Stored status
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+  /admin/users/{uid}/devices:
+    delete:
+      summary: Remove every device token of one account (users.privacy)
+      parameters:
+        - name: uid
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Number of devices removed
+        '403': { $ref: '#/components/responses/ForbiddenPermission' }
+
 components:
   securitySchemes:
     bearerAuth:

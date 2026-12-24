@@ -17,6 +17,14 @@ export interface Store {
       limit?: number;
     },
   ): Promise<unknown[]>;
+  /**
+   * Number of documents matching the filter (Firestore count aggregation:
+   * billed as one read per 1000 documents, never the documents themselves).
+   */
+  count(
+    collection: string,
+    opts?: { where?: Array<[field: string, op: "==" | "<=", value: unknown]> },
+  ): Promise<number>;
   runTransaction<T>(fn: (tx: {
     get: <R = unknown>(path: string) => Promise<R | null>;
     set: <R = unknown>(path: string, data: R) => void;

@@ -66,6 +66,21 @@ export function makeMemoryStore(): MemoryStore {
       if (opts?.limit) rows = rows.slice(0, opts.limit);
       return rows;
     },
+    async count(collection, opts): Promise<number> {
+      const prefix = `${collection}/`;
+      let rows = [...data.entries()]
+        .filter(([k]) => k.startsWith(prefix) && !k.slice(prefix.length).includes("/"))
+        .map(([, v]) => v as Record<string, unknown>);
+      for (const [f, op, val] of opts?.where ?? []) {
+        rows = rows.filter((r) => {
+          const rv = r[f];
+          if (op === "==") return rv === val;
+          if (op === "<=") return typeof rv === "string" && rv <= (val as string);
+          return false;
+        });
+      }
+      return rows.length;
+    },
     runTransaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
       const run = async (): Promise<T> => {
         const tx = {

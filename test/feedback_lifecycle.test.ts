@@ -49,11 +49,14 @@ describe("reports are Telegram only", () => {
       ["GET", "/admin/feedback"],
       ["GET", "/admin-panel/feedback"],
       ["PATCH", "/admin-panel/feedback/abc"],
-      ["GET", "/admin-panel/stats"],
     ] as const) {
       const res = await call(handler, { method, url, headers: DEV_HEADERS() });
       expect(res.statusCode, `${method} ${url}`).toBe(404);
     }
+    // /admin-panel/stats is a real route again (live statistics), not the old
+    // feedback stats: it answers 401 without a console session, never 404.
+    const stats = await call(handler, { method: "GET", url: "/admin-panel/stats" });
+    expect(stats.statusCode).toBe(401);
   });
 
   it("keeps an empty list for older app builds instead of a 404", async () => {

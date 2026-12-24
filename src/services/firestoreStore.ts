@@ -35,6 +35,12 @@ export function makeFirestoreStore(db: Firestore): Store {
       const snap = await q.get();
       return snap.docs.map((d) => d.data());
     },
+    async count(collection, opts) {
+      let q: FirebaseFirestore.Query = db.collection(collection);
+      for (const [f, op, v] of opts?.where ?? []) q = q.where(f, op, v as never);
+      const snap = await q.count().get();
+      return snap.data().count;
+    },
     async runTransaction<T>(fn: (tx: Tx) => Promise<T>) {
       return db.runTransaction(async (t) => {
         const cache = new Map<string, unknown>();

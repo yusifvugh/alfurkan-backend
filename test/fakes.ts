@@ -113,6 +113,15 @@ export class FakeUserAdmin implements UserAdmin {
     this.deleted.push(uid);
     this.users = this.users.filter((u) => u.uid !== uid);
   }
+  async get(uid: string) {
+    return this.users.find((u) => u.uid === uid) ?? null;
+  }
+  disabled: string[] = [];
+  async setDisabled(uid: string, disabled: boolean) {
+    this.disabled.push(`${uid}:${disabled}`);
+    const user = this.users.find((u) => u.uid === uid);
+    if (user) user.disabled = disabled;
+  }
 }
 
 export function makeDeps(over: Partial<Deps> = {}): TestDeps {

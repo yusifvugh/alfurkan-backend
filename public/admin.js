@@ -18,21 +18,26 @@
     tab: null,
     badges: { chats: null },
     chats: { items: [], selected: null, messages: [], thread: null, cursor: null },
-    users: { items: [], nextPageToken: null },
+    users: { items: [], nextPageToken: null, open: null },
     release: null,
     notifications: [],
     config: null,
+    stats: null,
+    audit: { entries: [], before: null },
   };
 
   const TABS = [
     { id: "overview", label: "نظرة عامة", perm: "dashboard.read", group: "الرئيسية" },
+    { id: "stats", label: "الإحصائيات", perm: "analytics.read", group: "الرئيسية" },
     { id: "chats", label: "المحادثات", perm: "chat.read", group: "الرئيسية", badge: "chats" },
     { id: "users", label: "المستخدمون", perm: "users.read", group: "البيانات" },
+    { id: "devices", label: "الأجهزة", perm: "devices.read", group: "البيانات" },
     { id: "releases", label: "الإصدارات", perm: "release.read", group: "المحتوى" },
     { id: "notifications", label: "الإشعارات", perm: "notifications.read", group: "المحتوى" },
     { id: "reports", label: "البلاغات", perm: "notifications.send", group: "المحتوى" },
-    { id: "config", label: "ميزات التطبيق", perm: "config.read", group: "النظام" },
-    { id: "team", label: "الفريق والأجهزة", perm: "admins.read", group: "النظام" },
+    { id: "settings", label: "الإعدادات", perm: "settings.read", group: "النظام" },
+    { id: "team", label: "الفريق والدعوات", perm: "admins.read", group: "النظام" },
+    { id: "audit", label: "سجل النشاط", perm: "audit.read", group: "النظام" },
   ];
 
   // ── DOM helpers ─────────────────────────────────────────────────────
@@ -219,12 +224,15 @@
   const SUBS = {
     overview: "حالة التطبيق الآن",
     chats: "محادثات المستخدمين مع المطوّر — نصوص فقط",
-    users: "كل الحسابات المسجّلة، مع حذف أي حساب",
+    stats: "أرقام حقيقية من قاعدة البيانات، وآخر ٣٠ يوم",
+    users: "كل الحسابات: تفاصيل، إيقاف، أجهزة، حذف",
+    devices: "أجهزة التطبيق المسجّلة لتوصيل الإشعارات",
+    settings: "الصيانة، حدود الاستخدام، ميزات التطبيق، والتشخيص",
+    audit: "كل عملية حساسة اتعملت من اللوحة",
     releases: "قناة الإنتاج · أندرويد",
     notifications: "إشعارات داخل التطبيق تصل كإشعار لكل مستخدم",
     reports: "البلاغات بتوصل على تيليجرام — مفيش نسخة مخزّنة",
-    config: "مفاتيح Remote Config المقروءة على الجهاز",
-    team: "من يستطيع الدخول، وعلى أي جهاز",
+    team: "من يستطيع الدخول، والدعوات المعلقة",
   };
 
   async function activate(id) {
@@ -446,7 +454,8 @@
               h("div", { class: "t", text: u.email || u.phone || u.displayName || u.uid }),
               h("div", { class: "d", text: "أُنشئ " + fmtDate(u.createdAt) + " · آخر دخول " + fmtDate(u.lastSignInAt) })),
             h("div", { class: "end" },
-              u.anonymous ? chip("حساب تجريبي", "warn") : chip(u.providers[0] || "حساب", "mut"),
+              u.disabled ? chip("موقوف", "bad") : (u.anonymous ? chip("حساب تجريبي", "warn") : chip(u.providers[0] || "حساب", "mut")),
+              h("button", { class: "btn sm ghost", text: "تفاصيل", onClick: () => { state.users.open = u.uid; paintUsers(); } }),
               canDelete ? h("button", { class: "btn sm danger", text: "حذف", onClick: () => deleteUser(u) }) : null)))
         : h("div", { class: "box empty", text: "مفيش حسابات." }))));
 
@@ -454,6 +463,7 @@
       root.append(h("div", { class: "row", style: "justify-content:center;margin-top:8px" },
         h("button", { class: "btn", text: "المزيد", onClick: () => renderUsers() })));
     }
+    if (state.users.open) root.append(userDetail(state.users.open));
   }
 
   async function deleteUser(u) {
@@ -761,36 +771,6 @@
   }
 
   // ── config ──────────────────────────────────────────────────────────
-  async function renderConfig() {
-    const root = $("s-config");
-    root.innerHTML = "";
-    const cfg = await api("/admin-panel/config");
-    state.config = cfg;
-    const params = cfg.parameters || {};
-    const raw = cfg.raw || {};
-    const inputs = {};
-    const canUpdate = can("config.update");
-
-    const boxes = Object.keys(params).sort().map((key) => {
-      const value = String(params[key]);
-      const isBool = value === "true" || value === "false";
-      const input = isBool
-        ? h("input", { type: "checkbox", checked: value === "true", disabled: !canUpdate })
-        : h("input", { value, disabled: !canUpdate });
-      inputs[key] = { input, isBool };
-      return h("div", { class: "item" },
-        h("div", { class: "body" },
-          h("div", { class: "t mono", text: key }),
-          h("div", { class: "d", text: key in raw ? "قيمة من Remote Config" : "القيمة الافتراضية" })),
-        h("div", { class: "end" }, input));
-    });
-
-    root.append(section("المفاتيح", h("div", { class: "stack" }, boxes.length ? boxes : h("div", { class: "box empty", text: "مفيش مفاتيح." }))));
-    if (canUpdate) {
-      root.append(h("button", { class: "btn pri", text: "حفظ التغييرات", onClick: () => saveConfig(inputs, params) }));
-    }
-  }
-
   async function saveConfig(inputs, params) {
     const next = {};
     for (const [key, { input, isBool }] of Object.entries(inputs)) {
@@ -803,9 +783,435 @@
     try {
       const res = await api("/admin-panel/config", { method: "PUT", body: JSON.stringify({ parameters: next }) });
       toast("تم الحفظ (" + fmtNum((res && res.changed && res.changed.length) || changed.length) + " تغيير).");
-      await renderConfig();
+      await renderSettings();
     } catch (e) {
       if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
+    }
+  }
+
+  // ── stats ───────────────────────────────────────────────────────────
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const fmtDay = (day) => {
+    if (!day) return "—";
+    const d = new Date(day + "T00:00:00Z");
+    if (Number.isNaN(d.getTime())) return day;
+    return d.toLocaleDateString("ar-EG", { day: "numeric", month: "short" });
+  };
+
+  // Plain SVG bars: oldest on the right, because the whole console is RTL.
+  function bars(values, days) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 100 40");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("class", "chart");
+    const list = values || [];
+    const max = Math.max(1, ...list);
+    const w = 100 / Math.max(list.length, 1);
+    list.forEach((v, i) => {
+      const h2 = (v / max) * 36;
+      const rect = document.createElementNS(SVG_NS, "rect");
+      const x = (list.length - 1 - i) * w + w * 0.15;
+      rect.setAttribute("x", String(x));
+      rect.setAttribute("y", String(38 - h2));
+      rect.setAttribute("width", String(w * 0.7));
+      rect.setAttribute("height", String(Math.max(h2, v > 0 ? 0.8 : 0)));
+      rect.setAttribute("rx", "0.5");
+      rect.setAttribute("class", "bar" + (v > 0 ? "" : " zero"));
+      svg.append(rect);
+    });
+    const wrap = h("div", {}, svg);
+    if (days && days.length) {
+      wrap.append(h("div", { class: "chart-axis" },
+        h("span", { text: fmtDay(days[0]) }),
+        h("span", { text: fmtDay(days[days.length - 1]) })));
+    }
+    return wrap;
+  }
+
+  function chartBox(title, values, days, note) {
+    const total = (values || []).reduce((a, b) => a + b, 0);
+    return h("div", { class: "box" },
+      h("div", { class: "row", style: "justify-content:space-between" },
+        h("div", { class: "t", text: title }),
+        h("div", { class: "mono split-num", text: fmtNum(total) })),
+      bars(values, days),
+      note ? h("div", { class: "tiny", style: "margin-top:6px", text: note }) : null);
+  }
+
+  function distBox(title, rows, emptyText) {
+    return h("div", { class: "box" },
+      h("div", { class: "t", text: title }),
+      rows && rows.length
+        ? h("div", { class: "stack", style: "margin-top:8px" },
+            rows.map((r) => h("div", { class: "row", style: "justify-content:space-between" },
+              h("span", { class: "mono", text: r.key }),
+              h("span", { class: "mono split-num", text: fmtNum(r.count) }))))
+        : h("div", { class: "tiny", style: "margin-top:8px", text: emptyText || "مفيش بيانات." }));
+  }
+
+  async function renderStats() {
+    const root = $("s-stats");
+    root.innerHTML = "";
+    const s = await api("/admin-panel/stats?days=30");
+    state.stats = s;
+    const u = s.users || {};
+    const d = s.devices || {};
+    const c = s.chats || {};
+    const n = s.notifications || {};
+    const r = s.releases || {};
+    const rep = s.reports || {};
+
+    const kpi = (lab, n, sub) => h("div", { class: "box kpi" },
+      h("div", { class: "lab", text: lab }),
+      h("div", { class: "n", text: n }),
+      sub ? h("div", { class: "d", text: sub }) : null);
+    const grid = h("div", { class: "grid-4" },
+      kpi("المستخدمون", u.available ? fmtNum(u.total) + (u.capped ? "+" : "") : "—",
+        u.available ? fmtNum(u.newInRange) + " جديد في ٣٠ يوم" : "Auth admin مش متاح"),
+      kpi("أجهزة مسجّلة", fmtNum(d.userDevices), fmtNum(d.adminDevices) + " جهاز أدمن"),
+      kpi("محادثات", fmtNum(c.total), fmtNum(c.waitingUsers) + " مستنية رد · " + fmtNum(c.messages) + " رسالة"),
+      kpi("إشعارات", fmtNum(n.total),
+        n.readRate === null || n.readRate === undefined ? "مفيش قراءات" : "نسبة القراءة " + Math.round(n.readRate * 100) + "%"));
+    root.append(section(null, grid));
+
+    root.append(section("آخر ٣٠ يوم", h("div", { class: "grid-2" },
+      chartBox("مستخدمون جدد", u.newPerDay, s.days, "من تواريخ إنشاء الحسابات في Firebase Auth"),
+      chartBox("محادثات جديدة", c.newPerDay, s.days, "من تاريخ فتح كل محادثة"),
+      chartBox("رسائل", c.messagesPerDay, s.days, "عدّاد يومي — الرسائل الأقدم من تشغيله مش داخلة"),
+      chartBox("إشعارات مرسلة", n.perDay, s.days, "من تاريخ إنشاء كل إشعار"))));
+
+    root.append(section("نشاط المستخدمين", h("div", { class: "grid-4" },
+      h("div", { class: "box kpi" }, h("div", { class: "lab", text: "آخر ٢٤ ساعة" }), h("div", { class: "n", text: fmtNum((u.active || {}).lastDay) })),
+      h("div", { class: "box kpi" }, h("div", { class: "lab", text: "آخر ٧ أيام" }), h("div", { class: "n", text: fmtNum((u.active || {}).last7) })),
+      h("div", { class: "box kpi" }, h("div", { class: "lab", text: "آخر ٣٠ يوم" }), h("div", { class: "n", text: fmtNum((u.active || {}).last30) })),
+      h("div", { class: "box kpi" }, h("div", { class: "lab", text: "موقوفة" }), h("div", { class: "n", text: fmtNum(u.suspended) })))));
+
+    root.append(section("توزيعات", h("div", { class: "grid-2" },
+      distBox("طريقة الدخول", u.byProvider, "مفيش حسابات."),
+      distBox("حالة المحادثات", c.byStatus, "مفيش محادثات."),
+      distBox("أنواع الإشعارات", n.byKind, "مفيش إشعارات."),
+      distBox("أدوار الفريق", (s.team || {}).byRole, "مفيش فريق."))));
+
+    const rel = h("div", { class: "box" },
+      h("div", { class: "row", style: "justify-content:space-between" },
+        h("div", { class: "t", text: r.published ? "الإصدار " + r.versionName + " (" + r.versionCode + ")" : "مفيش إصدار منشور" }),
+        chip(r.capped ? "أرقام جزئية" : "كامل", r.capped ? "warn" : "acc")),
+      h("div", { class: "metric" },
+        h("span", { class: "big", text: fmtNum((r.counts || {}).installed) }),
+        h("span", { class: "unit", text: "تثبيت · " + fmtNum((r.counts || {}).shown) + " ظهور · " + fmtNum((r.counts || {}).tapped) + " ضغط" })),
+      h("div", { class: "tiny", style: "margin-top:8px", text: "من أحداث دورة حياة التحديث المجهولة (بدون معرّف مستخدم)." }));
+    if ((r.byVersion || []).length) {
+      rel.append(h("div", { class: "stack", style: "margin-top:12px" },
+        r.byVersion.map((v) => h("div", { class: "row", style: "justify-content:space-between" },
+          h("span", { class: "mono", text: "v" + v.versionCode }),
+          h("span", { class: "mono split-num", text: fmtNum(v.shown) + " ظهور · " + fmtNum(v.installed) + " تثبيت" })))));
+    }
+    root.append(section("تبنّي الإصدارات", rel));
+
+    root.append(section("البلاغات", h("div", { class: "grid-2" },
+      h("div", { class: "box" },
+        h("div", { class: "lab", text: "إجمالي البلاغات المستلمة" }),
+        h("div", { class: "n", style: "font-size:24px;font-weight:600;margin-top:8px", text: fmtNum(rep.totalSubmitted) }),
+        h("div", { class: "tiny", style: "margin-top:8px", text: "من عدّاد البلاغات — كل بلاغ بياخد رقم AFQ-FB-YYYY-NNNNNN ويروح تيليجرام." })),
+      chartBox("بلاغات يومية", rep.perDay, s.days, "من عدّاد يومي — بيبدأ من تشغيله"))));
+
+    const missing = s.unavailable || [];
+    root.append(section("أرقام مش متاحة (وليه)", stack(
+      missing.map((m) => h("div", { class: "item" },
+        h("div", { class: "body" },
+          h("div", { class: "t", text: m.labelAr }),
+          h("div", { class: "d", text: m.reasonAr })),
+        h("div", { class: "end" }, chip("مش متاح", "mut")))))));
+  }
+
+  // ── devices ─────────────────────────────────────────────────────────
+  async function renderDevices() {
+    const root = $("s-devices");
+    root.innerHTML = "";
+    const data = await api("/admin-panel/devices");
+    const rows = data.devices || [];
+    root.append(section("أجهزة التطبيق", stack(
+      rows.length
+        ? rows.map((d) => h("div", { class: "item" },
+            h("div", { class: "body" },
+              h("div", { class: "t mono", text: d.uid }),
+              h("div", { class: "d", text: d.platform + " · توكن " + d.token + " · آخر تحديث " + fmtDate(d.updatedAt) })),
+            h("div", { class: "end" },
+              d.active ? chip("نشط", "acc") : chip("متوقف", "mut"),
+              can("data.delete")
+                ? h("button", { class: "btn sm danger", text: "حذف", onClick: () => deleteDevice(d) })
+                : null)))
+        : h("div", { class: "box empty", text: "مفيش أجهزة مسجّلة." }))));
+    if (data.capped) root.append(h("div", { class: "tiny", style: "margin-top:8px", text: "معروض أول ٢٠٠ جهاز." }));
+  }
+
+  async function deleteDevice(d) {
+    const ok = await confirmAction("حذف الجهاز", "هيتشال توكن الإشعارات بتاع " + d.uid + " من السيرفر، فمش هيوصله إشعار لحد ما يفتح التطبيق تاني.", "احذف");
+    if (!ok) return;
+    try {
+      await api("/admin-panel/devices/" + encodeURIComponent(d.deviceId), { method: "DELETE" });
+      toast("تم حذف الجهاز.");
+      await renderDevices();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل الحذف: " + e.message, true);
+    }
+  }
+
+  // ── audit ───────────────────────────────────────────────────────────
+  async function renderAudit(more) {
+    const root = $("s-audit");
+    if (!more) {
+      root.innerHTML = "";
+      state.audit = { entries: [], before: null };
+    }
+    const q = "/admin-panel/audit?limit=60" + (state.audit.before ? "&before=" + encodeURIComponent(state.audit.before) : "");
+    const data = await api(q);
+    const entries = data.entries || [];
+    state.audit.entries = state.audit.entries.concat(entries);
+    state.audit.before = entries.length ? entries[entries.length - 1].createdAt : null;
+
+    root.innerHTML = "";
+    root.append(section("سجل النشاط", stack(
+      state.audit.entries.length
+        ? state.audit.entries.map((e) => h("div", { class: "item" },
+            h("div", { class: "body" },
+              h("div", { class: "t mono", text: e.action }),
+              h("div", { class: "d", text: (e.changeSummary || "—") + " · " + fmtDate(e.createdAt) }),
+              h("div", { class: "tiny mono", text: "actor " + (e.actorUid || "—") + (e.targetId ? " · target " + e.targetId : "") })),
+            h("div", { class: "end" }, chip(e.targetType || "—", "mut"))))
+        : h("div", { class: "box empty", text: "مفيش نشاط مسجّل." }))));
+    if (entries.length >= 60) {
+      root.append(h("div", { class: "row", style: "justify-content:center;margin-top:8px" },
+        h("button", { class: "btn", text: "المزيد", onClick: () => renderAudit(true) })));
+    }
+    if (data.capped) root.append(h("div", { class: "tiny", style: "margin-top:8px", text: "السجل بيقرأ أحدث ٢٠٠ عملية في كل تحميل." }));
+  }
+
+  // ── settings: maintenance, limits, flags, diagnostics ───────────────
+  async function renderSettings() {
+    const root = $("s-settings");
+    root.innerHTML = "";
+    const canUpdate = can("config.update");
+    const [settingsRes, diag, cfg] = await Promise.all([
+      api("/admin-panel/settings").catch(() => null),
+      api("/admin-panel/diagnostics").catch(() => null),
+      api("/admin-panel/config").catch(() => null),
+    ]);
+
+    if (settingsRes) {
+      const st = settingsRes.settings || {};
+      const maint = st.maintenance || {};
+      const toggle = h("input", { type: "checkbox", checked: !!maint.enabled, disabled: !canUpdate });
+      const msg = h("input", { value: maint.messageAr || "", disabled: !canUpdate, maxlength: "300" });
+      root.append(section("وضع الصيانة", stack(
+        h("div", { class: "item" },
+          h("div", { class: "body" },
+            h("div", { class: "t", text: "إيقاف التطبيق مؤقتًا" }),
+            h("div", { class: "d", text: "كل مسارات التطبيق بترجع 503 بالرسالة اللي تحت. لوحة التحكم نفسها بتفضل شغالة عشان تقدر ترجّع كل حاجة." })),
+          h("div", { class: "end" }, toggle)),
+        h("div", { class: "item" },
+          h("div", { class: "body" }, h("div", { class: "t", text: "رسالة الصيانة اللي يشوفها المستخدم" })),
+          h("div", { class: "end" }, msg)))));
+      if (canUpdate) {
+        root.append(h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap;gap:8px;align-items:center" },
+          h("button", { class: "btn pri", text: "حفظ وضع الصيانة", onClick: () => saveMaintenance(toggle, msg) }),
+          h("span", { class: "tiny", text: st.updatedAt ? "آخر تعديل " + fmtDate(st.updatedAt) : "لسه ماتعدّلش" })));
+      }
+
+      const specs = settingsRes.rateLimitSpecs || [];
+      const limitInputs = {};
+      const rows = specs.map((spec) => {
+        const cur = (st.rateLimits || {})[spec.key] || { limit: 0, windowMs: 60000 };
+        const lim = h("input", { type: "number", min: "1", value: String(cur.limit), disabled: !canUpdate });
+        const win = h("input", { type: "number", min: "1", value: String(Math.round(cur.windowMs / 60000)), disabled: !canUpdate });
+        limitInputs[spec.key] = { lim, win };
+        return h("div", { class: "item" },
+          h("div", { class: "body" },
+            h("div", { class: "t", text: spec.labelAr }),
+            h("div", { class: "d", text: spec.descriptionAr })),
+          h("div", { class: "end", style: "gap:8px" },
+            h("label", { class: "fields f" }, h("span", { text: "الحد" }), lim),
+            h("label", { class: "fields f" }, h("span", { text: "كل (دقيقة)" }), win)));
+      });
+      root.append(section("حدود الاستخدام", stack(rows)));
+      if (canUpdate) {
+        root.append(h("div", { class: "row", style: "margin-top:8px" },
+          h("button", { class: "btn pri", text: "حفظ الحدود", onClick: () => saveLimits(limitInputs) })));
+      }
+    }
+
+    if (cfg) {
+      const params = cfg.parameters || {};
+      const raw = cfg.raw || {};
+      const inputs = {};
+      const boxes = Object.keys(params).sort().map((key) => {
+        const value = String(params[key]);
+        const isBool = value === "true" || value === "false";
+        const input = isBool
+          ? h("input", { type: "checkbox", checked: value === "true", disabled: !canUpdate })
+          : h("input", { value, disabled: !canUpdate });
+        inputs[key] = { input, isBool };
+        return h("div", { class: "item" },
+          h("div", { class: "body" },
+            h("div", { class: "t mono", text: key }),
+            h("div", { class: "d", text: key in raw ? "قيمة من Remote Config" : "القيمة الافتراضية" })),
+          h("div", { class: "end" }, input));
+      });
+      root.append(section("ميزات التطبيق (Remote Config)", stack(
+        boxes.length ? boxes : h("div", { class: "box empty", text: "مفيش مفاتيح." }))));
+      if (canUpdate) {
+        root.append(h("div", { class: "row", style: "margin-top:8px" },
+          h("button", { class: "btn pri", text: "حفظ الميزات", onClick: () => saveConfig(inputs, params) })));
+      }
+    }
+
+    if (diag) {
+      const env = diag.environment || {};
+      const integ = diag.integrations || {};
+      const rows = [
+        ["Firestore", integ.firestore],
+        ["Auth admin (حذف/إيقاف الحسابات)", integ.authAdmin],
+        ["Remote Config", integ.remoteConfig],
+        ["إشعارات FCM", integ.push],
+        ["تيليجرام (البلاغات)", integ.telegram],
+      ].map(([lab, on]) => h("div", { class: "row", style: "justify-content:space-between" },
+        h("span", { class: "t", text: lab }), chip(on ? "مربوط" : "مش مربوط", on ? "acc" : "bad")));
+      const missing = env.missingConfig || [];
+      root.append(section("تشخيص", h("div", { class: "grid-2" },
+        h("div", { class: "box" }, h("div", { class: "t", text: "التكاملات" }), h("div", { class: "stack", style: "margin-top:8px" }, rows)),
+        h("div", { class: "box" },
+          h("div", { class: "t", text: "البيئة" }),
+          h("div", { class: "stack", style: "margin-top:8px" },
+            h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "t", text: "المشروع" }), h("span", { class: "mono", text: env.projectId || "—" })),
+            h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "t", text: "App Check" }), h("span", { class: "mono", text: env.appCheckMode || "—" })),
+            h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "t", text: "المنطقة" }), h("span", { class: "mono", text: env.region || "—" })),
+            h("div", { class: "row", style: "justify-content:space-between" }, h("span", { class: "t", text: "مزوّد الإيميل" }), h("span", { class: "mono", text: integ.emailProvider || "—" })),
+            missing.length
+              ? h("div", { class: "d", style: "margin-top:8px", text: "متغيرات ناقصة: " + missing.join(", ") })
+              : h("div", { class: "d", style: "margin-top:8px", text: "كل متغيرات البيئة موجودة." }))))));
+    }
+  }
+
+  async function saveMaintenance(toggle, msg) {
+    const body = { maintenance: { enabled: !!toggle.checked, messageAr: msg.value.trim() || "التطبيق تحت صيانة سريعة. جرّب تاني بعد شوية." } };
+    const ok = await confirmAction(
+      toggle.checked ? "تفعيل وضع الصيانة" : "إيقاف وضع الصيانة",
+      toggle.checked ? "التطبيق كله هيرجع 503 بالرسالة دي لحد ما توقفها." : "التطبيق هيرجع شغال للمستخدمين.",
+      toggle.checked ? "فعّل الصيانة" : "أوقفها");
+    if (!ok) return;
+    try {
+      await api("/admin-panel/settings", { method: "PUT", body: JSON.stringify(body) });
+      toast("تم حفظ وضع الصيانة.");
+      await renderSettings();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
+    }
+  }
+
+  async function saveLimits(inputs) {
+    const rateLimits = {};
+    for (const [key, { lim, win }] of Object.entries(inputs)) {
+      rateLimits[key] = { limit: Number(lim.value), windowMs: Math.round(Number(win.value) * 60000) };
+    }
+    const ok = await confirmAction("حفظ حدود الاستخدام", "الحدود الجديدة بتطبق على الطلبات الجديدة على طول.", "احفظ");
+    if (!ok) return;
+    try {
+      await api("/admin-panel/settings", { method: "PUT", body: JSON.stringify({ rateLimits }) });
+      toast("تم حفظ الحدود.");
+      await renderSettings();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل الحفظ: " + e.message, true);
+    }
+  }
+
+  // ── user detail: suspension, devices, conversation ──────────────────
+  function userDetail(uid) {
+    const box = h("div", { class: "box" }, h("div", { class: "empty", text: "بحمّل التفاصيل…" }));
+    const wrap = section("تفاصيل الحساب", box);
+    (async () => {
+      let d;
+      try {
+        d = await api("/admin/users/" + encodeURIComponent(uid));
+      } catch (e) {
+        box.innerHTML = "";
+        box.append(h("div", { class: "empty", text: "تعذّر تحميل التفاصيل." }));
+        return;
+      }
+      box.innerHTML = "";
+      const u = d.user || {};
+      const suspended = !!(d.status && d.status.suspended);
+      box.append(
+        h("div", { class: "row", style: "justify-content:space-between" },
+          h("div", {},
+            h("div", { class: "t", text: u.email || u.phone || uid }),
+            h("div", { class: "d", text: "أُنشئ " + fmtDate(u.createdAt) + " · آخر دخول " + fmtDate(u.lastSignInAt) })),
+          suspended ? chip("موقوف", "bad") : chip("نشط", "acc")),
+        h("div", { class: "fields", style: "margin-top:12px" },
+          h("div", { class: "f" }, h("span", { text: "UID" }), h("div", { class: "mono", text: uid })),
+          h("div", { class: "f" }, h("span", { text: "طريقة الدخول" }), h("div", { class: "mono", text: (u.providers || []).join(", ") || (u.anonymous ? "anonymous" : "—") })),
+          h("div", { class: "f" }, h("span", { text: "محادثة" }), h("div", { class: "mono", text: d.thread ? d.thread.messageCount + " رسالة · " + d.thread.status : "مفيش" })),
+          h("div", { class: "f" }, h("span", { text: "أجهزة" }), h("div", { class: "mono", text: fmtNum((d.devices || []).length) }))),
+        h("div", { class: "row", style: "margin-top:12px;flex-wrap:wrap" },
+          can("users.suspend")
+            ? h("button", { class: "btn " + (suspended ? "" : "danger"), text: suspended ? "إرجاع الحساب" : "إيقاف الحساب", onClick: () => suspendUser(uid, suspended, u) })
+            : null,
+          d.thread ? h("button", { class: "btn ghost", text: "افتح المحادثة", onClick: () => { state.chats.selected = uid; activate("chats"); } }) : null,
+          d.thread && can("chat.write") ? h("button", { class: "btn ghost", text: "امسح المحادثة", onClick: () => deleteThread(uid) }) : null,
+          can("users.privacy") ? h("button", { class: "btn ghost", text: "امسح أجهزته", onClick: () => clearDevices(uid) }) : null,
+          can("users.privacy") ? h("button", { class: "btn danger", text: "احذف الحساب", onClick: () => deleteUser(u) }) : null),
+        (d.devices || []).length
+          ? h("div", { class: "stack", style: "margin-top:12px" },
+              d.devices.map((dev) => h("div", { class: "row", style: "justify-content:space-between" },
+                h("span", { class: "mono", text: dev.platform + " · " + dev.token }),
+                h("span", { class: "tiny", text: fmtDate(dev.updatedAt) }))))
+          : h("div", { class: "tiny", style: "margin-top:12px", text: "مفيش أجهزة مسجّلة للحساب ده." }));
+    })();
+    return wrap;
+  }
+
+  async function suspendUser(uid, currentlySuspended, u) {
+    const next = !currentlySuspended;
+    const ok = await confirmAction(
+      next ? "إيقاف الحساب" : "إرجاع الحساب",
+      next
+        ? "هيتقفل دخول " + (u.email || uid) + " فورًا (تسجيل الدخول + الطلبات الحالية). تقدر ترجّعه في أي وقت."
+        : "الحساب هيرجع يدخل عادي.",
+      next ? "أوقف" : "أرجع");
+    if (!ok) return;
+    try {
+      await api("/admin/users/" + encodeURIComponent(uid) + "/suspend", {
+        method: "POST",
+        body: JSON.stringify({ suspended: next }),
+      });
+      toast(next ? "تم إيقاف الحساب." : "تم إرجاع الحساب.");
+      state.users.items = state.users.items.map((x) => (x.uid === uid ? { ...x, disabled: next } : x));
+      paintUsers();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل الإجراء: " + e.message, true);
+    }
+  }
+
+  async function clearDevices(uid) {
+    const ok = await confirmAction("مسح أجهزة الحساب", "هتتشال كل توكنات الإشعارات بتاعة " + uid + ".", "امسح");
+    if (!ok) return;
+    try {
+      const res = await api("/admin/users/" + encodeURIComponent(uid) + "/devices", { method: "DELETE" });
+      toast("تم مسح " + fmtNum((res && res.removed) || 0) + " جهاز.");
+      paintUsers();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل المسح: " + e.message, true);
+    }
+  }
+
+  async function deleteThread(uid) {
+    const ok = await confirmAction("مسح المحادثة", "هتتحذف محادثة " + uid + " وكل رسائلها نهائيًا.", "امسح المحادثة");
+    if (!ok) return;
+    try {
+      await api("/admin/threads/" + encodeURIComponent(uid), { method: "DELETE" });
+      toast("تم مسح المحادثة.");
+      paintUsers();
+    } catch (e) {
+      if (e.message !== "unauthorized") toast("فشل المسح: " + e.message, true);
     }
   }
 
@@ -866,13 +1272,16 @@
   // ── boot ────────────────────────────────────────────────────────────
   const RENDER = {
     overview: renderOverview,
+    stats: renderStats,
     chats: renderChats,
     users: renderUsers,
+    devices: renderDevices,
     releases: renderReleases,
     notifications: renderNotifications,
     reports: renderReports,
-    config: renderConfig,
+    settings: renderSettings,
     team: renderTeam,
+    audit: renderAudit,
   };
 
   $("googleBtn").addEventListener("click", signIn);

@@ -4,6 +4,7 @@ import { badRequest, conflict } from "../lib/errors.js";
 import { hashRequest, idemPath } from "./idempotencyService.js";
 import type { Identity } from "./authService.js";
 import type { Store } from "./store.js";
+import { bumpDaily } from "./dailyStats.js";
 import { writeAudit } from "./auditService.js";
 
 // Reports are NOT stored. A submission is validated, given a reference, and
@@ -202,6 +203,10 @@ export async function submitFeedback(
     };
     return { result, record };
   });
+
+  // Daily rollup for the console's reports series. Only a new submission
+  // reaches this point (a replay returns before the transaction).
+  if (outcome.record) await bumpDaily(store, "reports");
 
   if (outcome.record && opts.onAccepted) {
     try {

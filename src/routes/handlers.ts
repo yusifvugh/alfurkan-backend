@@ -32,13 +32,28 @@ import {
   hashInstallId,
   recordReleaseEvent,
 } from "../services/releaseEventService.js";
-import { readRemoteConfig, updateRemoteConfig } from "../services/remoteConfigService.js";
+import { readRemoteConfig, updateRemoteConfig, CONFIG_PARAMETERS } from "../services/remoteConfigService.js";
+import {
+  RATE_LIMIT_SPECS,
+  defaultSettings,
+  effectiveRateLimits,
+  readSettings,
+  updateSettings,
+} from "../services/settingsService.js";
+import {
+  isSuspended,
+  listSuspended,
+  readStatus,
+  setSuspended,
+} from "../services/userStatusService.js";
+import { computeStats } from "../services/statsService.js";
+import type { UserDevice } from "../services/notificationService.js";
 import {
   notifyFeedbackTelegram,
   sendTelegramMessage,
   telegramConfig,
 } from "../services/telegramService.js";
-import { writeAudit } from "../services/auditService.js";
+import { writeAudit, type AuditEntry } from "../services/auditService.js";
 import { configIssuePaths } from "../config/env.js";
 import {
   deleteAllNotifications,
@@ -76,14 +91,21 @@ import { ensureDeveloperMembership, listAdmins } from "../services/membershipSer
 const roleEnum = z.enum(["technical_admin", "support_agent", "content_reviewer", "auditor"]);
 const HOUR_MS = 3600_000;
 
+// Limits come from the console (settings document) with the environment as the
+// fallback, so a quota can be tuned without a redeploy. Cached in the service.
+async function limitsOf(ctx: Ctx) {
+  return effectiveRateLimits(ctx.deps.store, ctx.deps.config);
+}
+
 // Generic per-UID abuse guard for sensitive endpoints. Configurable default;
 // distinct from the feedback/day quota and from infra 503s.
 async function guardSensitive(ctx: Ctx, bucket: string): Promise<void> {
+  const limits = await limitsOf(ctx);
   await rateConsume(
     ctx.deps.store,
     rateKey(["sensitive", bucket, ctx.identity.uid]),
-    ctx.deps.config.RATE_LIMIT_SENSITIVE_PER_HOUR,
-    HOUR_MS,
+    limits.sensitivePerHour.limit,
+    limits.sensitivePerHour.windowMs,
   );
 }
 
@@ -377,12 +399,13 @@ async function releaseEventHandler(ctx: Ctx) {
   // hashed before it becomes part of a Firestore document path, so a
   // header value can never inject path segments.
   const ipHash = createHash("sha256").update(clientIp(ctx.headers)).digest("hex").slice(0, 32);
+  const limits = await limitsOf(ctx);
   try {
     await rateConsume(
       ctx.deps.store,
       rateKey(["release_event", ipHash]),
-      ctx.deps.config.RATE_LIMIT_RELEASE_EVENTS_PER_HOUR,
-      HOUR_MS,
+      limits.releaseEventsPerHour.limit,
+      limits.releaseEventsPerHour.windowMs,
     );
   } catch (err) {
     // Telemetry is best-effort and the endpoint always answers 202: an
@@ -778,8 +801,8 @@ async function submitFeedbackHandler(ctx: Ctx) {
   await rateConsume(
     ctx.deps.store,
     rateKey(["feedback", ctx.identity.uid]),
-    ctx.deps.config.RATE_LIMIT_FEEDBACK_PER_DAY,
-    24 * HOUR_MS,
+    (await limitsOf(ctx)).feedbackPerDay.limit,
+    (await limitsOf(ctx)).feedbackPerDay.windowMs,
   );
   const result = await submitFeedback(ctx.deps.store, ctx.identity, ctx.body, ctx.requestId, {
     idempotencyKey: key,
@@ -849,23 +872,24 @@ async function threadSendHandler(ctx: Ctx) {
     .update(clientIp(ctx.headers))
     .digest("hex")
     .slice(0, 32);
+  const limits = await limitsOf(ctx);
   await rateConsume(
     ctx.deps.store,
     rateKey(["thread", ctx.identity.uid]),
-    ctx.deps.config.RATE_LIMIT_THREAD_PER_HOUR,
-    HOUR_MS,
+    limits.threadPerHour.limit,
+    limits.threadPerHour.windowMs,
   );
   await rateConsume(
     ctx.deps.store,
     rateKey(["thread_day", ctx.identity.uid]),
-    ctx.deps.config.RATE_LIMIT_THREAD_PER_DAY,
-    24 * HOUR_MS,
+    limits.threadPerDay.limit,
+    limits.threadPerDay.windowMs,
   );
   await rateConsume(
     ctx.deps.store,
     rateKey(["thread_ip", ipHash]),
-    ctx.deps.config.RATE_LIMIT_THREAD_IP_PER_HOUR,
-    HOUR_MS,
+    limits.threadIpPerHour.limit,
+    limits.threadIpPerHour.windowMs,
   );
   const result = await appendThreadMessage(
     ctx.deps.store,
@@ -974,6 +998,225 @@ async function adminThreadStatusHandler(ctx: Ctx) {
   return setThreadStatus(ctx.deps.store, ctx.identity, uid, body.status, ctx.requestId);
 }
 
+
+// ── Stats: every number read from the database at request time ──────────
+const statsQuery = z.object({ days: z.coerce.number().int().min(7).max(90).optional() });
+
+async function statsHandler(ctx: Ctx) {
+  const q = parse(statsQuery, queryOf(ctx));
+  return computeStats(
+    { store: ctx.deps.store, userAdmin: ctx.deps.userAdmin },
+    { rangeDays: q.days ?? 30 },
+  );
+}
+
+// ── Audit log (read-only; the log has no update or delete path) ─────────
+const auditQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  before: z.string().max(40).optional(),
+});
+
+async function auditListHandler(ctx: Ctx) {
+  const q = parse(auditQuery, queryOf(ctx));
+  const rows = (await ctx.deps.store.query("admin_activity_logs", {
+    order: ["createdAt", "desc"],
+    limit: 200,
+  })) as AuditEntry[];
+  const filtered = q.before ? rows.filter((r) => r.createdAt < q.before!) : rows;
+  return {
+    entries: filtered.slice(0, q.limit ?? 60),
+    scanned: rows.length,
+    capped: rows.length >= 200,
+  };
+}
+
+// ── Runtime settings: maintenance mode + rate limits ────────────────────
+async function settingsHandler(ctx: Ctx) {
+  const settings = await readSettings(ctx.deps.store, ctx.deps.config);
+  return {
+    settings,
+    defaults: defaultSettings(ctx.deps.config),
+    rateLimitSpecs: RATE_LIMIT_SPECS,
+  };
+}
+
+const settingsBody = z.object({
+  maintenance: z
+    .object({ enabled: z.boolean().optional(), messageAr: z.string().optional() })
+    .optional(),
+  rateLimits: z
+    .record(
+      z.string(),
+      z.object({ limit: z.number().int(), windowMs: z.number().int() }),
+    )
+    .optional(),
+});
+
+async function updateSettingsHandler(ctx: Ctx) {
+  const body = parse(settingsBody, ctx.body);
+  const settings = await updateSettings(
+    ctx.deps.store,
+    ctx.deps.config,
+    ctx.identity,
+    body,
+    ctx.requestId,
+  );
+  return { settings };
+}
+
+// ── Diagnostics: which integrations are wired (presence only, no values) ─
+async function diagnosticsHandler(ctx: Ctx) {
+  const settings = await readSettings(ctx.deps.store, ctx.deps.config);
+  const cfg = ctx.deps.config;
+  const telegram = telegramConfig(cfg);
+  return {
+    generatedAt: new Date().toISOString(),
+    maintenance: settings.maintenance,
+    settingsUpdatedAt: settings.updatedAt,
+    environment: {
+      projectId: cfg.FIREBASE_PROJECT_ID,
+      appCheckMode: cfg.APPCHECK_MODE,
+      nodeEnv: cfg.NODE_ENV,
+      region: process.env["VERCEL_REGION"] ?? null,
+      nodeVersion: process.version,
+      uptimeSeconds: Math.round(process.uptime()),
+      missingConfig: configIssuePaths(),
+    },
+    integrations: {
+      firestore: true,
+      authAdmin: !!ctx.deps.userAdmin,
+      remoteConfig: !!ctx.deps.remoteConfig,
+      push: !!ctx.deps.pushSender,
+      telegram: !!telegram,
+      emailProvider: cfg.EMAIL_PROVIDER,
+    },
+    configParameterCount: CONFIG_PARAMETERS.length,
+  };
+}
+
+// ── Users: detail, suspension, devices ──────────────────────────────────
+async function adminUserDetailHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const [user, status, thread, deviceRows] = await Promise.all([
+    ctx.deps.userAdmin?.get ? ctx.deps.userAdmin.get(uid).catch(() => null) : Promise.resolve(null),
+    readStatus(ctx.deps.store, uid).catch(() => null),
+    getThread(ctx.deps.store, uid).catch(() => null),
+    ctx.deps.store
+      .query("user_devices", { where: [["uid", "==", uid]], limit: 50 })
+      .catch(() => []) as Promise<UserDevice[]>,
+  ]);
+  return {
+    uid,
+    user,
+    status,
+    thread: thread
+      ? {
+          status: thread.status,
+          createdAt: thread.createdAt,
+          lastMessageAt: thread.lastMessageAt,
+          messageCount: thread.messageCount,
+          unreadForDev: thread.unreadForDev,
+          lastMessagePreview: thread.lastMessagePreview,
+        }
+      : null,
+    devices: deviceRows.map((d) => ({
+      deviceId: d.deviceId,
+      platform: d.platform,
+      active: d.active,
+      updatedAt: d.updatedAt,
+      token: d.token && d.token.length > 4 ? `****${d.token.slice(-4)}` : "****",
+    })),
+  };
+}
+
+const suspendBody = z.object({
+  suspended: z.boolean(),
+  reasonAr: z.string().max(200).optional(),
+});
+
+async function adminSuspendUserHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const body = parse(suspendBody, ctx.body);
+  return setSuspended(
+    ctx.deps.store,
+    ctx.deps.userAdmin,
+    ctx.identity,
+    uid,
+    body.suspended,
+    body.reasonAr ?? "",
+    ctx.requestId,
+  );
+}
+
+async function adminDeleteUserDevicesHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const rows = (await ctx.deps.store.query("user_devices", {
+    where: [["uid", "==", uid]],
+    limit: 200,
+  })) as UserDevice[];
+  for (const row of rows) await ctx.deps.store.delete(`user_devices/${row.deviceId}`);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "user.devices.clear",
+    targetType: "user",
+    targetId: uid,
+    requestId: ctx.requestId,
+    changeSummary: `${rows.length} device(s) removed`,
+  });
+  return { removed: rows.length };
+}
+
+async function adminUserDevicesHandler(ctx: Ctx) {
+  const rows = (await ctx.deps.store.query("user_devices", {
+    order: ["updatedAt", "desc"],
+    limit: 200,
+  })) as UserDevice[];
+  return {
+    devices: rows.map((d) => ({
+      deviceId: d.deviceId,
+      uid: d.uid,
+      platform: d.platform,
+      active: d.active,
+      updatedAt: d.updatedAt,
+      token: d.token && d.token.length > 4 ? `****${d.token.slice(-4)}` : "****",
+    })),
+    count: rows.length,
+    capped: rows.length >= 200,
+  };
+}
+
+async function adminDeleteUserDeviceHandler(ctx: Ctx) {
+  const deviceId = ctx.params["deviceId"]!;
+  const existing = await ctx.deps.store.get<UserDevice>(`user_devices/${deviceId}`);
+  if (!existing) throw notFound("Device not found");
+  await ctx.deps.store.delete(`user_devices/${deviceId}`);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "device.delete",
+    targetType: "device",
+    targetId: deviceId,
+    requestId: ctx.requestId,
+    changeSummary: `device of ${existing.uid} removed`,
+  });
+  return respondWith(204, undefined);
+}
+
+async function adminDeleteThreadHandler(ctx: Ctx) {
+  const uid = ctx.params["uid"]!;
+  const existing = await getThread(ctx.deps.store, uid);
+  if (!existing) throw notFound("Thread not found");
+  await deleteThread(ctx.deps.store, uid);
+  await writeAudit(ctx.deps.store, {
+    actorUid: ctx.identity.uid,
+    action: "chat.delete",
+    targetType: "thread",
+    targetId: uid,
+    requestId: ctx.requestId,
+    changeSummary: `developer deleted the conversation (${existing.messageCount} messages)`,
+  });
+  return respondWith(204, undefined);
+}
+
 export function buildRoutes(): Route[] {
   return [
     { method: "POST", pattern: "/admin/auth/google", policy: "authenticated", handler: googleAuthHandler },
@@ -1020,6 +1263,19 @@ export function buildRoutes(): Route[] {
     // Notification center list (send form stays on notifications/send).
     { method: "GET", pattern: "/admin-panel/notifications", policy: "dashboard_token", permission: "notifications.read", handler: adminNotificationsHandler },
     { method: "GET", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.read", handler: getConfigHandler },
+    // Statistics, audit trail, runtime settings and diagnostics.
+    { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "analytics.read", handler: statsHandler },
+    { method: "GET", pattern: "/admin-panel/audit", policy: "dashboard_token", permission: "audit.read", handler: auditListHandler },
+    { method: "GET", pattern: "/admin-panel/settings", policy: "dashboard_token", permission: "settings.read", handler: settingsHandler },
+    { method: "PUT", pattern: "/admin-panel/settings", policy: "dashboard_token", permission: "config.update", handler: updateSettingsHandler },
+    { method: "GET", pattern: "/admin-panel/diagnostics", policy: "dashboard_token", permission: "monitoring.read", handler: diagnosticsHandler },
+    { method: "GET", pattern: "/admin-panel/devices", policy: "dashboard_token", permission: "devices.read", handler: adminUserDevicesHandler },
+    { method: "DELETE", pattern: "/admin-panel/devices/{deviceId}", policy: "dashboard_token", permission: "data.delete", handler: adminDeleteUserDeviceHandler },
+    // Per-user control: detail, suspension, device purge, and chat moderation.
+    { method: "GET", pattern: "/admin/users/{uid}", policy: "dashboard_token", permission: "users.read", handler: adminUserDetailHandler },
+    { method: "POST", pattern: "/admin/users/{uid}/suspend", policy: "dashboard_token", permission: "users.suspend", handler: adminSuspendUserHandler },
+    { method: "DELETE", pattern: "/admin/users/{uid}/devices", policy: "dashboard_token", permission: "users.privacy", handler: adminDeleteUserDevicesHandler },
+    { method: "DELETE", pattern: "/admin/threads/{uid}", policy: "dashboard_token", permission: "chat.write", handler: adminDeleteThreadHandler },
     { method: "PUT", pattern: "/admin-panel/config", policy: "dashboard_token", permission: "config.update", handler: updateConfigHandler },
     { method: "PUT", pattern: "/admin/releases/{platform}", policy: "active_admin", permission: "release.write", handler: updateReleaseHandler },
     { method: "POST", pattern: "/admin/notifications/send", policy: "active_admin", permission: "notifications.send", handler: adminSendNotificationHandler },
@@ -1046,23 +1302,23 @@ export function buildFeedbackRoutes(): Route[] {
         time: new Date().toISOString(),
       }),
     },
-    { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler },
-    { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackStubHandler },
-    { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: publicReleaseHandler },
+    { method: "POST", pattern: "/feedback", policy: "authenticated", handler: submitFeedbackHandler, surface: "app" },
+    { method: "GET", pattern: "/feedback/mine", policy: "authenticated", handler: myFeedbackStubHandler, surface: "app" },
+    { method: "GET", pattern: "/releases/{platform}", policy: "public", handler: publicReleaseHandler, surface: "app" },
     // Anonymous lifecycle telemetry (shown/tapped/dismissed/installed).
-    { method: "POST", pattern: "/releases/{platform}/events", policy: "public", handler: releaseEventHandler },
+    { method: "POST", pattern: "/releases/{platform}/events", policy: "public", handler: releaseEventHandler, surface: "app" },
     { method: "GET", pattern: "/admin-panel/public-config", policy: "public", handler: publicConfigHandler },
     // Notification center + FCM device registration (same verified session
     // as feedback; anonymous accounts are first-class users here).
-    { method: "POST", pattern: "/me/thread/messages", policy: "authenticated", handler: threadSendHandler },
-    { method: "GET", pattern: "/me/thread", policy: "authenticated", handler: threadGetHandler },
-    { method: "POST", pattern: "/me/thread/read", policy: "authenticated", handler: threadReadHandler },
-    { method: "DELETE", pattern: "/me/thread", policy: "authenticated", handler: threadDeleteHandler },
-    { method: "POST", pattern: "/me/devices", policy: "authenticated", handler: registerMyDeviceHandler },
-    { method: "POST", pattern: "/me/devices/unregister", policy: "authenticated", handler: unregisterMyDeviceHandler },
-    { method: "GET", pattern: "/me/notifications", policy: "authenticated", handler: myNotificationsHandler },
-    { method: "POST", pattern: "/me/notifications/read-all", policy: "authenticated", handler: markAllMineReadHandler },
-    { method: "POST", pattern: "/me/notifications/{notificationId}/read", policy: "authenticated", handler: markMineReadHandler },
+    { method: "POST", pattern: "/me/thread/messages", policy: "authenticated", handler: threadSendHandler, surface: "app" },
+    { method: "GET", pattern: "/me/thread", policy: "authenticated", handler: threadGetHandler, surface: "app" },
+    { method: "POST", pattern: "/me/thread/read", policy: "authenticated", handler: threadReadHandler, surface: "app" },
+    { method: "DELETE", pattern: "/me/thread", policy: "authenticated", handler: threadDeleteHandler, surface: "app" },
+    { method: "POST", pattern: "/me/devices", policy: "authenticated", handler: registerMyDeviceHandler, surface: "app" },
+    { method: "POST", pattern: "/me/devices/unregister", policy: "authenticated", handler: unregisterMyDeviceHandler, surface: "app" },
+    { method: "GET", pattern: "/me/notifications", policy: "authenticated", handler: myNotificationsHandler, surface: "app" },
+    { method: "POST", pattern: "/me/notifications/read-all", policy: "authenticated", handler: markAllMineReadHandler, surface: "app" },
+    { method: "POST", pattern: "/me/notifications/{notificationId}/read", policy: "authenticated", handler: markMineReadHandler, surface: "app" },
   ];
 }
 

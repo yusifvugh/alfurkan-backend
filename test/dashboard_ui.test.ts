@@ -23,11 +23,11 @@ describe("admin dashboard UI contract", () => {
   });
 
   it("keeps one section per console area, overview first", () => {
-    const labels = ["نظرة عامة", "المحادثات", "المستخدمون", "الإصدارات", "الإشعارات", "البلاغات", "ميزات التطبيق", "الفريق والأجهزة"];
+    const labels = ["نظرة عامة", "الإحصائيات", "المحادثات", "المستخدمون", "الأجهزة", "الإصدارات", "الإشعارات", "البلاغات", "الإعدادات", "الفريق والدعوات", "سجل النشاط"];
     const positions = labels.map((label) => js.indexOf(label));
     for (const [i, pos] of positions.entries()) expect(pos, labels[i]).toBeGreaterThan(-1);
     for (let i = 1; i < positions.length; i++) expect(positions[i - 1]!).toBeLessThan(positions[i]!);
-    for (const screen of ["overview", "chats", "users", "releases", "notifications", "reports", "config", "team"]) {
+    for (const screen of ["overview", "stats", "chats", "users", "devices", "releases", "notifications", "reports", "settings", "team", "audit"]) {
       expect(html, screen).toContain(`id="s-${screen}"`);
     }
   });
@@ -52,6 +52,12 @@ describe("admin dashboard UI contract", () => {
       "/admin-panel/feedback/purge",
       "/admin/admins/",
       "/admin-panel/config",
+      "/admin-panel/stats",
+      "/admin-panel/settings",
+      "/admin-panel/audit",
+      "/admin-panel/devices",
+      "/admin-panel/diagnostics",
+      "/admin/users/",
       "/admin/admins",
       "/admin/devices",
       "/admin/invitations",

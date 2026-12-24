@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { notFound } from "../lib/errors.js";
 import type { Store } from "./store.js";
+import { bumpDaily } from "./dailyStats.js";
 import { ALL_USERS_TOPIC, type PushSender } from "./pushService.js";
 
 // Server-side notification center + FCM delivery.
@@ -103,6 +104,7 @@ export async function createNotification(
       : {}),
   };
   await store.set(notificationsPath(record.notificationId), record);
+  await bumpDaily(store, "notifications");
   return record;
 }
 

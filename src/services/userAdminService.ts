@@ -20,4 +20,8 @@ export interface UserAdmin {
     nextPageToken?: string;
   }>;
   delete(uid: string): Promise<void>;
+  /** One account, or null when it no longer exists. */
+  get?(uid: string): Promise<AuthUserSummary | null>;
+  /** Firebase Auth's own disable flag (blocks new sign-ins/refreshes). */
+  setDisabled?(uid: string, disabled: boolean): Promise<void>;
 }

@@ -66,6 +66,9 @@ const MVP = new Set<Permission>([
   "audit.read",
   "users.read",
   "users.privacy",
+  "users.suspend",
+  "settings.read",
+  "analytics.read",
   "data.delete",
 ]);
 
@@ -91,6 +94,7 @@ export const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     "chat.write",
     "users.read",
     "users.privacy",
+    "users.suspend",
     "data.delete",
     "notifications.read",
     "monitoring.read",

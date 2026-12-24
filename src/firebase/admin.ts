@@ -126,6 +126,27 @@ export function makeUserAdmin(config: AppConfig): UserAdmin {
     async delete(uid: string) {
       await getAuth(a).deleteUser(uid);
     },
+    async get(uid: string) {
+      try {
+        const u = await getAuth(a).getUser(uid);
+        return {
+          uid: u.uid,
+          ...(u.email ? { email: u.email } : {}),
+          ...(u.phoneNumber ? { phone: u.phoneNumber } : {}),
+          ...(u.displayName ? { displayName: u.displayName } : {}),
+          anonymous: !u.providerData || u.providerData.length === 0,
+          providers: (u.providerData ?? []).map((p) => p.providerId),
+          disabled: u.disabled,
+          ...(u.metadata?.creationTime ? { createdAt: u.metadata.creationTime } : {}),
+          ...(u.metadata?.lastSignInTime ? { lastSignInAt: u.metadata.lastSignInTime } : {}),
+        };
+      } catch {
+        return null;
+      }
+    },
+    async setDisabled(uid: string, disabled: boolean) {
+      await getAuth(a).updateUser(uid, { disabled });
+    },
   };
 }
 

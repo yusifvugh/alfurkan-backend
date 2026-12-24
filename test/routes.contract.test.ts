@@ -16,6 +16,17 @@ const VALID_POLICIES: AuthPolicy[] = [
 // Expected route manifest (method + pattern + policy + optional permission).
 // This is the automated contract check: the router must match this exactly.
 const EXPECTED: Array<{ method: string; pattern: string; policy: AuthPolicy; permission?: Permission }> = [
+  { method: "GET", pattern: "/admin-panel/stats", policy: "dashboard_token", permission: "analytics.read" },
+  { method: "GET", pattern: "/admin-panel/audit", policy: "dashboard_token", permission: "audit.read" },
+  { method: "GET", pattern: "/admin-panel/settings", policy: "dashboard_token", permission: "settings.read" },
+  { method: "PUT", pattern: "/admin-panel/settings", policy: "dashboard_token", permission: "config.update" },
+  { method: "GET", pattern: "/admin-panel/diagnostics", policy: "dashboard_token", permission: "monitoring.read" },
+  { method: "GET", pattern: "/admin-panel/devices", policy: "dashboard_token", permission: "devices.read" },
+  { method: "DELETE", pattern: "/admin-panel/devices/{deviceId}", policy: "dashboard_token", permission: "data.delete" },
+  { method: "GET", pattern: "/admin/users/{uid}", policy: "dashboard_token", permission: "users.read" },
+  { method: "POST", pattern: "/admin/users/{uid}/suspend", policy: "dashboard_token", permission: "users.suspend" },
+  { method: "DELETE", pattern: "/admin/users/{uid}/devices", policy: "dashboard_token", permission: "users.privacy" },
+  { method: "DELETE", pattern: "/admin/threads/{uid}", policy: "dashboard_token", permission: "chat.write" },
   { method: "GET", pattern: "/health", policy: "public" },
   { method: "POST", pattern: "/feedback", policy: "authenticated" },
   { method: "GET", pattern: "/feedback/mine", policy: "authenticated" },

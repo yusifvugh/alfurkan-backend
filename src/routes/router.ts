@@ -12,7 +12,9 @@ import type { AdminActions } from "../services/adminActions.js";
 import type { PushSender } from "../services/pushService.js";
 import type { RemoteConfigClient } from "../services/remoteConfigService.js";
 import { resolveRequestId } from "../lib/context.js";
-import { badRequest, forbiddenAppCheck, toErrorResponse } from "../lib/errors.js";
+import { badRequest, forbiddenAppCheck, forbiddenPermission, serviceUnavailable, toErrorResponse } from "../lib/errors.js";
+import { readSettings } from "../services/settingsService.js";
+import { isSuspended } from "../services/userStatusService.js";
 import { createLogger } from "../lib/logger.js";
 import { sendJson, isStatusResult } from "../http/respond.js";
 import type { VercelRequestLike, VercelResponseLike } from "../http/types.js";
@@ -51,6 +53,12 @@ export interface Route {
   policy: AuthPolicy;
   permission?: Permission;
   handler: (ctx: Ctx) => Promise<unknown>;
+  /**
+   * "app" = a route the mobile app calls. Only these are affected by
+   * maintenance mode: the console keeps working so maintenance can be
+   * switched off again.
+   */
+  surface?: "app" | "console";
 }
 
 function match(pattern: string, path: string): Record<string, string> | null {
@@ -131,10 +139,24 @@ export function createRouter(routes: Route[], deps: Deps) {
           throw badRequest(`Invalid path parameter: ${name}`);
         }
       }
+      // Maintenance mode is enforced here, before authentication, so the app
+      // gets one clear 503 with the operator's message instead of a mix of
+      // failures. A settings read failure never takes the app down.
+      if (route.surface === "app") {
+        const settings = await readSettings(deps.store, deps.config).catch(() => null);
+        if (settings?.maintenance.enabled) {
+          throw serviceUnavailable(settings.maintenance.messageAr);
+        }
+      }
       const identity = route.policy === "public"
         ? await verifyAppCheckOnly(req.headers)
         : await authenticate(req.headers, authDeps);
       uid = identity.uid;
+      // Suspended accounts keep a valid ID token until it expires; the marker
+      // document stops them on the very next request.
+      if (route.policy === "authenticated" && (await isSuspended(deps.store, identity.uid).catch(() => false))) {
+        throw forbiddenPermission("Account suspended");
+      }
       const membership = await authorize(deps.store, identity, route.policy, route.permission);
       // App Check (Play Integrity): protect user/public surfaces from abuse
       // of the free quotas. "monitor" (default) only logs; "enforce"
