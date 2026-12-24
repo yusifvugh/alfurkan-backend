@@ -1013,7 +1013,7 @@
           h("div", { class: "body" }, h("div", { class: "t", text: "رسالة الصيانة اللي يشوفها المستخدم" })),
           h("div", { class: "end" }, msg)))));
       if (canUpdate) {
-        root.append(h("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap;gap:8px;align-items:center" },
+        root.append(h("div", { class: "row", style: "margin:8px 0 16px;flex-wrap:wrap;gap:8px;align-items:center" },
           h("button", { class: "btn pri", text: "حفظ وضع الصيانة", onClick: () => saveMaintenance(toggle, msg) }),
           h("span", { class: "tiny", text: st.updatedAt ? "آخر تعديل " + fmtDate(st.updatedAt) : "لسه ماتعدّلش" })));
       }
@@ -1035,7 +1035,7 @@
       });
       root.append(section("حدود الاستخدام", stack(rows)));
       if (canUpdate) {
-        root.append(h("div", { class: "row", style: "margin-top:8px" },
+        root.append(h("div", { class: "row", style: "margin:8px 0 16px" },
           h("button", { class: "btn pri", text: "حفظ الحدود", onClick: () => saveLimits(limitInputs) })));
       }
     }
@@ -1060,7 +1060,7 @@
       root.append(section("ميزات التطبيق (Remote Config)", stack(
         boxes.length ? boxes : h("div", { class: "box empty", text: "مفيش مفاتيح." }))));
       if (canUpdate) {
-        root.append(h("div", { class: "row", style: "margin-top:8px" },
+        root.append(h("div", { class: "row", style: "margin:8px 0 16px" },
           h("button", { class: "btn pri", text: "حفظ الميزات", onClick: () => saveConfig(inputs, params) })));
       }
     }

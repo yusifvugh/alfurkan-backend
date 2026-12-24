@@ -699,12 +699,14 @@ async function adminPurgeFeedbackHandler(ctx: Ctx) {
  * Admin-SDK read API, so the console remains their home — links only).
  */
 async function overviewHandler(ctx: Ctx) {
-  const [adminDevices, userDeviceRows, notificationRows, invitations, emailPending, adminPending] =
+  const [adminDevices, userDeviceCount, notificationCount, lastNotificationRows, invitations, emailPending, adminPending] =
     await Promise.all([
       listDevices(ctx.deps.store).catch(() => []),
-      ctx.deps.store.query("user_devices", { limit: 500 }).catch(() => []),
+      // Count aggregation: exact totals without reading (or capping at) 500 docs.
+      ctx.deps.store.count("user_devices").catch(() => 0),
+      ctx.deps.store.count("notifications").catch(() => 0),
       ctx.deps.store
-        .query("notifications", { order: ["createdAt", "desc"], limit: 500 })
+        .query("notifications", { order: ["createdAt", "desc"], limit: 1 })
         .catch(() => []),
       listInvitations(ctx.deps.store, ctx.deps.crypto).catch(() => []),
       ctx.deps.store
@@ -721,17 +723,14 @@ async function overviewHandler(ctx: Ctx) {
     release = null;
   }
   const project = ctx.deps.config.FIREBASE_PROJECT_ID;
-  const lastNotification = (notificationRows as Array<Record<string, unknown>>)[0];
+  const lastNotification = (lastNotificationRows as Array<Record<string, unknown>>)[0];
   return {
     release,
     counts: {
       adminDevices: (adminDevices as unknown[]).length,
-      userDevices: {
-        count: (userDeviceRows as unknown[]).length,
-        capped: (userDeviceRows as unknown[]).length >= 500,
-      },
+      userDevices: { count: userDeviceCount, capped: false },
       notificationsSent: {
-        count: (notificationRows as unknown[]).length,
+        count: notificationCount,
         last: lastNotification
           ? {
               title: lastNotification["title"] ?? null,
